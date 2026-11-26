@@ -19,6 +19,9 @@
 //           midnight is out, and the window line names that day
 //   WSU-08  A category-based workshop (no People group of its own) shows the card in a one-card People group, with the
 //           same count, window and panel
+//   WSU-09  (2026-11-26) Enrolled in THIS workshop only: someone who signed up inside the window but is not enrolled is
+//           not counted; enrolling them while the dashboard is open adds them live, and removing the enrolment
+//           takes them out again
 //
 // Recon: starlabs-angular src/app/New-Workshop/
 //   • workshops/workshops.component.ts onWorkshopCompletedChange — after the existing confirm, ON writes
@@ -38,6 +41,8 @@
 //                       wd-send-watti-59, wd-send-notificationin-breakthrough-60, wdash-exist-users-card,
 //                       wd-on-metric-click-19, wd-on-metric-click-20, wdash-new-loading,
 //                       wd-on-category-based-metric-click-10 (the category-based layout's Active card).
+//                       2026-11-26: wdash-signups-label (the card's title) landed with the enrolled-only rule, so the
+//                       hub-ahead guard skips this file on app branches that still count everyone.
 //   `wor-*`             workshops.component.html. Reused: wor-change-on-workshop-completed-change-16.
 // The new hooks are newer than many app branches, so the hub-ahead guard (scripts/readiness/landed-specs.cjs) skips
 // this FILE on branches without them — which is why these cases are not added to an existing dashboard spec.
@@ -57,6 +62,9 @@
 //     ('not a date') · endDayNoon 20 Jun 12:00 · dayAfterEnd 21 Jun 00:00 (MIDNIGHT's two controls)
 //   → DONE / DONE_NOPLAN: atCompleted, movedLate, enrolledNew, movedEarly, atStart (between and atEnd are the negative
 //     controls for "the completion date wins"); LEGACY / SWITCH: atEnd, between, + those five.
+//   2026-11-26 enrolled-only rule: every person above is enrolled on DONE, LEGACY, DONE_NOPLAN, SWITCH, MIDNIGHT and
+//     CATEGORY, so those lists stand; notEnrolled (signed up 2 Apr, inside every window) is enrolled nowhere — the
+//     negative control — until WSU-09 enrols them on DONE.
 //   Names sort A→Z in neither sign-up order, so "newest first" cannot pass by sorting names.
 //
 // Anti-circularity: every expected count, name, order, chip and window line is computed here from the docs read back
@@ -70,7 +78,7 @@ import { test, expect, Page, Locator, Route } from '@playwright/test';
 import { readFileSync } from 'fs';
 import {
   installWshopStubs, loginAsWshopAdmin, readCsvRows,
-  wsSignups, SignupPersonKey, seedSignupsWorld, clearSignupsWorld, resetSignupSwitchWorkshop,
+  wsSignups, SignupPersonKey, seedSignupsWorld, clearSignupsWorld, resetSignupSwitchWorkshop, enrolSignupLate, unenrolSignupLate,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 import { getDoc, queryWhere, pollUntil, db } from '../queue/support/firestore-admin';
@@ -140,13 +148,25 @@ async function windowText(page: Page, w: WinOk): Promise<string> {
 
 interface SignupPerson { id: string; name: string; email: string; phone: string; moved: boolean; at: number }
 
-/** Every new_user_data doc whose `created` falls inside the workshop's window, newest first (moved people included). */
-async function signupsOracle(workshopId: string): Promise<{ win: Win; people: SignupPerson[] }> {
+/** The profileids with an enrolled doc on this workshop. */
+async function enrolledIdsOn(workshopId: string): Promise<Set<string>> {
+  const rows: any[] = await queryWhere('workshop participant enrolled', [['workshopref', '==', db().collection('workshopconfiguration').doc(workshopId)]]);
+  return new Set(rows.map(r => String(r.profileid || '')).filter(Boolean));
+}
+
+/**
+ * Every new_user_data doc whose `created` falls inside the workshop's window AND who is enrolled in that workshop
+ * (2026-11-26), newest first (moved people included). `windowOnly` skips the enrolment test (the old rule), for the
+ * negative-control checks.
+ */
+async function signupsOracle(workshopId: string, windowOnly = false): Promise<{ win: Win; people: SignupPerson[] }> {
   const w: any = await getDoc('workshopconfiguration', workshopId);
   const win = signupWindowOf(w);
   if (!win.ok) return { win, people: [] };
+  const enrolled = windowOnly ? null : await enrolledIdsOn(workshopId);
   const snap = await db().collection('new_user_data').get();
   const people = snap.docs
+    .filter((d: any) => !enrolled || enrolled.has(d.id))
     .map((d: any) => ({ d, at: toMs(d.data()?.created) }))
     .filter((x: any): x is { d: any; at: number } => x.at !== null && x.at >= win.start && x.at <= win.end)
     .sort((a: any, b: any) => b.at - a.at)
@@ -282,14 +302,20 @@ test.describe('Workshop dashboard — New Sign-ups', () => {
     }
     expect(o.people.filter(p => p.moved).map(p => p.id), 'WSU-01 oracle: two of them are moved to existing')
       .toEqual(ids(['movedLate', 'movedEarly']));
-    const enrolled: any[] = await queryWhere('workshop participant enrolled', [['workshopref', '==', db().collection('workshopconfiguration').doc(S.ids.DONE)]]);
-    expect(enrolled.map(e => e.profileid), 'WSU-01 precondition: only enrolledNew is enrolled on DONE (enrolment does not matter)')
-      .toEqual([P.enrolledNew.id]);
+    // Enrolled-only rule: everyone but notEnrolled is enrolled on DONE; notEnrolled signed up inside the window.
+    const enrolledHere = await enrolledIdsOn(S.ids.DONE);
+    expect([...enrolledHere].sort(), 'WSU-01 precondition: every seeded person but notEnrolled is enrolled on DONE')
+      .toEqual((Object.keys(P) as SignupPersonKey[]).filter(k => k !== 'notEnrolled').map(k => P[k].id).sort());
+    const raw = await signupsOracle(S.ids.DONE, true);
+    expect(raw.people.map(p => p.id), 'WSU-01 control: notEnrolled IS inside the window (the old rule would count them)')
+      .toContain(P.notEnrolled.id);
+    expect(o.people.map(p => p.id), 'WSU-01 oracle: ...and is not counted, not being enrolled here').not.toContain(P.notEnrolled.id);
 
     await loginAsWshopAdmin(page);
     await openDashboard(page, S.ids.DONE);
     const card = page.getByTestId('wdash-signups-card');
     await expect(card, 'WSU-01: the card is titled New Sign-ups').toContainText('New Sign-ups', { timeout: 30_000 });
+    await expect(page.getByTestId('wdash-signups-label'), 'WSU-01: the card title').toHaveText('New Sign-ups');
     await expect(card.locator('xpath=ancestor::section[1]').locator('.wdx-eyebrow'), 'WSU-01: it sits in the People group')
       .toHaveText('People');
     await expect(page.getByTestId('wdash-signups-count'), 'WSU-01: the count').toHaveText(String(o.people.length), { timeout: 60_000 });
@@ -607,5 +633,31 @@ test.describe('Workshop dashboard — New Sign-ups', () => {
     await expect(card, 'WSU-08: the card can be opened').toBeEnabled();
     await expectSignupsPanel(page, o.people, win, 'WSU-08');
     await closePanel(page, 'WSU-08');
+  });
+
+  test('WSU-09 enrolled in this workshop only: a sign-up who is not enrolled is not counted until they enrol, live', async ({ page }) => {
+    const before = await signupsOracle(S.ids.DONE);
+    expect(before.people.map(p => p.id), 'WSU-09 oracle: the seeded DONE list, notEnrolled not in it').toEqual(ids(DONE_PEOPLE));
+    try {
+      await loginAsWshopAdmin(page);
+      await openDashboard(page, S.ids.DONE);
+      await peopleLanded(page, 'WSU-09');
+      const count = page.getByTestId('wdash-signups-count');
+      await expect(count, 'WSU-09: not enrolled → not counted').toHaveText(String(DONE_PEOPLE.length), { timeout: 60_000 });
+
+      // An admin enrols them while the dashboard is open: the card follows the enrolled list live (no reload).
+      await enrolSignupLate();
+      const after = await signupsOracle(S.ids.DONE);
+      expect(after.people.map(p => p.id), 'WSU-09 oracle: enrolled now, inside the window → counted').toContain(P.notEnrolled.id);
+      await expect(count, 'WSU-09: enrolling them adds them, live').toHaveText(String(after.people.length), { timeout: 30_000 });
+      await expectSignupsPanel(page, after.people, after.win as WinOk, 'WSU-09');
+      await closePanel(page, 'WSU-09');
+
+      // The enrolment goes away: so do they.
+      await unenrolSignupLate();
+      await expect(count, 'WSU-09: removing the enrolment takes them out again').toHaveText(String(DONE_PEOPLE.length), { timeout: 30_000 });
+    } finally {
+      await unenrolSignupLate();
+    }
   });
 });

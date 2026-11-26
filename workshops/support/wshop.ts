@@ -4061,7 +4061,7 @@ export async function clearLiveKindsWorld(): Promise<void> {
 // =================================================================================================
 export type SignupPersonKey =
   'before' | 'atStart' | 'movedEarly' | 'enrolledNew' | 'movedLate' | 'atCompleted' | 'between' | 'atEnd' | 'after'
-  | 'noCreated' | 'badCreated' | 'endDayNoon' | 'dayAfterEnd';
+  | 'noCreated' | 'badCreated' | 'endDayNoon' | 'dayAfterEnd' | 'notEnrolled';
 
 const wsuPerson = (key: string, first: string, n: number) => ({
   id: `${RUN}_nu_wsu_${key.toLowerCase()}`,
@@ -4095,6 +4095,13 @@ export const wsSignups = {
   },
   /** The enrolment that makes enrolledNew enrolled on DONE (one enrolment per person per workshop). */
   ENR_ENROLLED: `${RUN}_enr_wsu_enrolled`,
+  /**
+   * 2026-11-26: New Sign-ups counts people ENROLLED IN THIS WORKSHOP only. Every person except notEnrolled is
+   * enrolled on each workshop that has a window, so the window rules keep their expected lists; notEnrolled signs up
+   * inside every window and is enrolled nowhere (the negative control). WSU-09 enrols them on DONE live (ENR_LATE).
+   */
+  enrolledOn: ['DONE', 'LEGACY', 'DONE_NOPLAN', 'SWITCH', 'MIDNIGHT', 'CATEGORY'] as const,
+  ENR_LATE: `${RUN}_enr_wsu_late`,
   at: {
     regStart: new Date(2020, 2, 10, 9, 0, 0, 0),
     completedAt: new Date(2020, 3, 15, 17, 30, 0, 0),
@@ -4121,6 +4128,7 @@ export const wsSignups = {
     badCreated: wsuPerson('badCreated', 'Gus BadCreated', 11),
     endDayNoon: wsuPerson('endDayNoon', 'Lena EndDayNoon', 12),
     dayAfterEnd: wsuPerson('dayAfterEnd', 'Dov DayAfterEnd', 13),
+    notEnrolled: wsuPerson('notEnrolled', 'Esha NotEnrolled', 14),
   } as Record<SignupPersonKey, { id: string; name: string; email: string; phone: string }>,
   /** created per person: a Date, 'absent' (no field) or a value that cannot be read as a date. */
   created: {
@@ -4137,6 +4145,7 @@ export const wsSignups = {
     badCreated: 'not a date',
     endDayNoon: new Date(2020, 5, 20, 12, 0, 0, 0),
     dayAfterEnd: new Date(2020, 5, 21, 0, 0, 0, 0),
+    notEnrolled: new Date(2020, 3, 2, 10, 0, 0, 0),
   } as Record<SignupPersonKey, Date | 'absent' | 'not a date'>,
   moved: ['movedEarly', 'movedLate'] as SignupPersonKey[],
 };
@@ -4209,7 +4218,39 @@ export async function seedSignupsWorld(): Promise<void> {
       docid: S.ENR_ENROLLED, profileid: S.people.enrolledNew.id, status: 'enrollednotstarted', workshopref: cfg(S.ids.DONE),
       enrollmentdate: T.fromDate(new Date(2020, 3, 12, 10, 0, 0, 0)), tags: [], ...tag,
     }),
+    ...signupEnrolments().map(e => db.collection('workshop participant enrolled').doc(e.id).set({
+      docid: e.id, profileid: S.people[e.person].id, status: 'enrollednotstarted', workshopref: cfg(S.ids[e.workshop]),
+      enrollmentdate: T.fromDate(new Date(2020, 3, 12, 10, 0, 0, 0)), tags: [], ...tag,
+    })),
   ]);
+}
+
+/** Every seeded enrolment besides ENR_ENROLLED: each person but notEnrolled, on each workshop in enrolledOn. */
+function signupEnrolments(): { id: string; workshop: (typeof wsSignups.enrolledOn)[number]; person: SignupPersonKey }[] {
+  const S = wsSignups;
+  const out: { id: string; workshop: (typeof wsSignups.enrolledOn)[number]; person: SignupPersonKey }[] = [];
+  for (const w of S.enrolledOn) {
+    for (const k of Object.keys(S.people) as SignupPersonKey[]) {
+      if (k === 'notEnrolled' || (w === 'DONE' && k === 'enrolledNew')) continue;
+      out.push({ id: `${RUN}_enr_wsu_${w.toLowerCase()}_${k.toLowerCase()}`, workshop: w, person: k });
+    }
+  }
+  return out;
+}
+
+/** WSU-09: enrol notEnrolled on DONE (a PRECONDITION write standing in for an admin's enrolment), and take it back. */
+export async function enrolSignupLate(): Promise<void> {
+  const admin = seed.initAdmin();
+  const db = admin.firestore();
+  const S = wsSignups;
+  await db.collection('workshop participant enrolled').doc(S.ENR_LATE).set({
+    docid: S.ENR_LATE, profileid: S.people.notEnrolled.id, status: 'enrollednotstarted',
+    workshopref: db.collection('workshopconfiguration').doc(S.ids.DONE),
+    enrollmentdate: admin.firestore.Timestamp.now(), tags: [], testrunid: RUN, _testdata: true,
+  });
+}
+export async function unenrolSignupLate(): Promise<void> {
+  await seed.initAdmin().firestore().collection('workshop participant enrolled').doc(wsSignups.ENR_LATE).delete().catch(() => undefined);
 }
 
 /** WSU-04's finally: put SWITCH back exactly as seeded (Completed off, no completion date). */
@@ -4227,5 +4268,7 @@ export async function clearSignupsWorld(): Promise<void> {
     ...Object.values(S.ids).map(id => drop('workshopconfiguration', id)),
     ...Object.values(S.people).map(p => drop('new_user_data', p.id)),
     drop('workshop participant enrolled', S.ENR_ENROLLED),
+    drop('workshop participant enrolled', S.ENR_LATE),
+    ...signupEnrolments().map(e => drop('workshop participant enrolled', e.id)),
   ]);
 }
