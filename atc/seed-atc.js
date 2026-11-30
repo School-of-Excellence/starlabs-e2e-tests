@@ -165,7 +165,9 @@ const TRIPLE_QUEUE = `${RUN}_triple_queue`;
 const TRIPLE_QUEUE_NAME = `Triple Queue ${RUN}`;
 const AI_ADJ = `AI adjustment ${RUN}`;
 const ATC_COLLECTIONS = ['atc_alpha', 'atc_to_validate', 'atc_notes', 'temporary_ATC', 'temporary_edit_ATC', 'ai_generated_atc_summary',
-  'triple atc', 'temporary_tripleatc', 'temporary_edit_tripleATC', 'atc_form_requests'];
+  'triple atc', 'temporary_tripleatc', 'temporary_edit_tripleATC', 'atc_form_requests',
+  // 2026-11-30: /scope-enhancement-atc-map — the episode docs the spec imports / writes (plan 2026-11-30)
+  'atc_se_transcript'];
 
 const ROUTES = [
   { route: '/prescribeATC', label: 'Prescribe ATC' },
@@ -183,6 +185,8 @@ const ROUTES = [
   // phase 9 (2026-11-02): a participant / sponsor opens the SAME screen from a copied link, so the route
   // grants the entry-level `participant` role as production does.
   { route: '/formtemplate', label: 'Form Template', participant: true },
+  // 2026-11-30 (plan specs/plans/2026-11-30-scope-enhancement-atc-map.md)
+  { route: '/scope-enhancement-atc-map', label: 'Scope Enhancement ATC map' },
 ];
 
 // Default-DB collections this seed owns (testrunid-tagged; teardown sweeps by tag).
@@ -541,6 +545,7 @@ async function seedATC() {
   await seedPhase7({ admin, db, tag, daysAgo, writeATC, base, simpleAdj });
   await seedPhase8({ admin, db, adb, tag, daysAgo, writeATC, base, simpleAdj });
   await seedPhase9({ admin, db, adb, tag, daysAgo, writeATC, base, simpleAdj });
+  await seedScopeEnhancement({ admin, db, tag, daysAgo });
 
   console.log(`[seed-atc] seeded run '${RUN}' — default-DB reference data + ${Object.keys(ATC).length} ATC docs in ${ATC_DB_ID} (EMULATOR ${EMU_FS})`);
 }
@@ -924,6 +929,40 @@ async function seedPhase9({ admin, db, adb, tag, daysAgo, writeATC, base, simple
   await request(WLATC.DRAFT, WLF.part, { profileid: PF.twp, filledby: 'participant', formstatus: 'sent' });
 }
 
+// ---- /scope-enhancement-atc-map (2026-11-30, plan specs/plans/2026-11-30-scope-enhancement-atc-map.md) -----
+// The episodes are NOT seeded: the spec builds the export files and drives the real Import dialog. Seeded here:
+// the profile_data name of the LFL author whose export name is just the id (the screen looks it up), and the
+// formsByClient answers the View forms dialog reads by doc id.
+const SEM_FORM_ID = { pre: 'pSvB62jcyrgSSUI1WqtC', asp: 'PXG71F09gzNoDCraQFBG', big: 'QundpMXgXlXiCJYZ7WU4' };
+const SEM = {
+  lflAuthor: `${RUN}_sem_lfl_author`,              // profile_data id; the LFL export stores THIS as the name
+  lflAuthorName: `sem lfl coach ${RUN}`,
+  authorA: `${RUN}_sem_author_a`, authorAName: `sem author asha ${RUN}`,   // names stored in the export
+  authorB: `${RUN}_sem_author_b`, authorBName: `sem author ravi ${RUN}`,
+  queue: `${RUN}_sem_queue`, queueName: `SEM Prep Queue ${RUN}`,
+  queue2: `${RUN}_sem_queue2`, queue2Name: `SEM Diagnostics Queue ${RUN}`,
+  form: { pre: `${RUN}_sem_f_pre`, asp: `${RUN}_sem_f_asp`, big: `${RUN}_sem_f_big`, pre2: `${RUN}_sem_f_pre2` },
+  formName: { pre: `SEM Guided Pre-ATC ${RUN}`, asp: `SEM Aspiration Report ${RUN}`, big: `SEM B!G Report ${RUN}` },
+  question: `What brings you here ${RUN}?`,
+  answer: (k) => `SEM answer ${k} ${RUN}`,
+};
+async function seedScopeEnhancement({ admin, db, tag, daysAgo }) {
+  await db.collection('profile_data').doc(SEM.lflAuthor).set({ name: SEM.lflAuthorName, ...tag });
+  const fdb = getFirestore(admin.app(), FORMS_DB_ID);
+  const answer = (id, formid, formname, d, k) => fdb.collection('formsByClient').doc(id).set({
+    docid: id, formid, formname, date: daysAgo(d), ...tag,
+    formarray: [
+      { type: 'label', fieldname: `Section label ${RUN}`, value: 'never shown' },   // dropped by the dialog
+      { type: 'text', fieldname: SEM.question, value: SEM.answer(k) },
+      { type: 'text', fieldname: `Empty field ${RUN}`, value: '' },                 // dropped by the dialog
+    ],
+  });
+  await answer(SEM.form.pre, SEM_FORM_ID.pre, SEM.formName.pre, 70, 'pre');
+  await answer(SEM.form.asp, SEM_FORM_ID.asp, SEM.formName.asp, 69, 'asp');
+  await answer(SEM.form.big, SEM_FORM_ID.big, SEM.formName.big, 40, 'big');
+  await answer(SEM.form.pre2, SEM_FORM_ID.pre, SEM.formName.pre, 41, 'pre2');
+}
+
 async function teardownATC() {
   const admin = initAdminAuto();
   const db = admin.firestore();
@@ -972,7 +1011,7 @@ module.exports = { RUN, PF, EMAIL, ACT, ACT_NAME, PROC, PROC_NAME, MODEL, MODEL_
   FORMS_DB_ID, FORMS_MODEL, DF, DF_NAME, DF_QUESTION, FORMS_CONFIG, FATC, FANS, FANSWER_TEXT,
   SP_MODEL, SPF, SPF_NAME, SP_PP, SP_ANS, SP_DELIVERY_NAME, SP_TEXT,
   WL_MODEL, WLF, WLF_NAME, WLATC, WL_ANS, WL_TEXT,
-  DF_ALL, DF_ALL_NAME, ALL_MODEL, W, MEDIA, DQ, DQ_QUEUE_NAME, DQ_STAGE, DQ_FORM, DQ_ANS, DQ_TEXT, seedATC, teardownATC };
+  DF_ALL, DF_ALL_NAME, ALL_MODEL, W, MEDIA, DQ, DQ_QUEUE_NAME, DQ_STAGE, DQ_FORM, DQ_ANS, DQ_TEXT, SEM, SEM_FORM_ID, seedATC, teardownATC };
 
 if (require.main === module) {
   (async () => {

@@ -82,6 +82,9 @@ export const DQ_STAGE: string = S.DQ_STAGE;
 export const DQ_FORM = S.DQ_FORM;
 export const DQ_ANS = S.DQ_ANS;
 export const DQ_TEXT: (id: string) => string = S.DQ_TEXT;
+// /scope-enhancement-atc-map (2026-11-30)
+export const SEM = S.SEM;
+export const SEM_FORM_ID = S.SEM_FORM_ID;
 export const SP_MODEL: string = S.SP_MODEL;
 export const SPF = S.SPF;
 export const SPF_NAME = S.SPF_NAME;
