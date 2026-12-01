@@ -47,6 +47,8 @@ test.describe('Customer Support embedded/dialog components — controls addressa
     expect(page.getByTestId('ccs-attach-files')).toBeTruthy();
     expect(page.getByTestId('ccs-file-input')).toBeTruthy();
     expect(page.getByTestId('ccs-send')).toBeTruthy();
+    // Soft-deleted message marker (message kept, marked deleted; the participant's app hides it).
+    expect(page.getByTestId('ccs-msg-deleted')).toBeTruthy();
     // Right panel — profile + notes.
     expect(page.getByTestId('ccs-open-profile')).toBeTruthy();
     expect(page.getByTestId('ccs-notes-edit')).toBeTruthy();
