@@ -8,6 +8,10 @@
 //                  /group-chat-screen no longer exists. Behaviour is driven in comms/chat.spec.ts.
 //   create-group-dialog (dialog opened from chat-screen)    (prefix cgd)
 //
+// 2026-12-01 (app: group-chat access model, from feature-test): group_admin is gone (ahmember = admin), so
+// gcs-info-participant-admin / gcs-create-person-admin were dropped; gcs-create-event (dropdown) became the
+// linked-event picker (gcs-create-event-*). New controls are registered below; behaviour is not driven yet.
+//
 // Every hooked control is referenced with a LITERAL getByTestId(<id>) call so the readiness gate's
 // literal-only scanner (allSpecHookRefs / TESTID_REF) credits it. Depth is ADDRESSABLE+SMOKE. All ids
 // are static attributes; *ngFor-row and inline rich-body ids appear once — scope with .first()/.nth()
@@ -144,6 +148,8 @@ test.describe('Events Chat interactive controls — addressable + mount smoke', 
     expect(page.getByTestId('gcs-header-nav')).toBeTruthy();
     expect(page.getByTestId('gcs-tabs-switch')).toBeTruthy();
     expect(page.getByTestId('gcs-subtabs-archived')).toBeTruthy();
+    // My / Other groups split (A&H, chatxadmin, admin only); Other groups paged by 30.
+    expect(page.getByTestId('gcs-subtabs-groups')).toBeTruthy();
     expect(page.getByTestId('gcs-search-input')).toBeTruthy();
     expect(page.getByTestId('gcs-search-clear')).toBeTruthy();
     expect(page.getByTestId('gcs-header-theme')).toBeTruthy();
@@ -151,6 +157,9 @@ test.describe('Events Chat interactive controls — addressable + mount smoke', 
     expect(page.getByTestId('gcs-list-row')).toBeTruthy();
     expect(page.getByTestId('gcs-list-pin')).toBeTruthy();
     expect(page.getByTestId('gcs-list-loadmore')).toBeTruthy();
+    // "Load more groups" for Other / Archived; "Uploading N files…" row while a phone's files land.
+    expect(page.getByTestId('gcs-list-loadmore-groups')).toBeTruthy();
+    expect(page.getByTestId('gcs-list-uploading')).toBeTruthy();
     expect(page.getByTestId('gcs-list-hit')).toBeTruthy();
     expect(page.getByTestId('gcs-thread-back')).toBeTruthy();
     expect(page.getByTestId('gcs-thread-info-open')).toBeTruthy();
@@ -237,17 +246,24 @@ test.describe('Events Chat interactive controls — addressable + mount smoke', 
     expect(page.getByTestId('gcs-info-desc-input')).toBeTruthy();
     expect(page.getByTestId('gcs-info-desc-save')).toBeTruthy();
     expect(page.getByTestId('gcs-info-desc-cancel')).toBeTruthy();
+    // Linked event (linked_event_ref) picker in Group Info: field, search, "No linked event", event rows.
+    expect(page.getByTestId('gcs-info-event-field')).toBeTruthy();
+    expect(page.getByTestId('gcs-info-event-search')).toBeTruthy();
+    expect(page.getByTestId('gcs-info-event-search-clear')).toBeTruthy();
+    expect(page.getByTestId('gcs-info-event-none')).toBeTruthy();
+    expect(page.getByTestId('gcs-info-event-option')).toBeTruthy();
     expect(page.getByTestId('gcs-info-team-add')).toBeTruthy();
     expect(page.getByTestId('gcs-info-team-search')).toBeTruthy();
     expect(page.getByTestId('gcs-info-team-search-clear')).toBeTruthy();
     expect(page.getByTestId('gcs-info-team-member')).toBeTruthy();
+    // A&H members listed in their own section of the info panel.
+    expect(page.getByTestId('gcs-info-team-avatar')).toBeTruthy();
     expect(page.getByTestId('gcs-info-team-remove')).toBeTruthy();
     expect(page.getByTestId('gcs-info-participants-add')).toBeTruthy();
     expect(page.getByTestId('gcs-info-participants-search')).toBeTruthy();
     expect(page.getByTestId('gcs-info-participants-search-clear')).toBeTruthy();
     expect(page.getByTestId('gcs-info-participant-member')).toBeTruthy();
     expect(page.getByTestId('gcs-info-participant-avatar')).toBeTruthy();
-    expect(page.getByTestId('gcs-info-participant-admin')).toBeTruthy();
     expect(page.getByTestId('gcs-info-participant-remove')).toBeTruthy();
     expect(page.getByTestId('gcs-info-recipients-admins')).toBeTruthy();
     expect(page.getByTestId('gcs-info-recipients-search')).toBeTruthy();
@@ -266,6 +282,8 @@ test.describe('Events Chat interactive controls — addressable + mount smoke', 
     expect(page.getByTestId('gcs-person-avatar')).toBeTruthy();
     expect(page.getByTestId('gcs-person-profile-open')).toBeTruthy();
     expect(page.getByTestId('gcs-person-ticket')).toBeTruthy();
+    // A profile opened from Group Info has Back to it.
+    expect(page.getByTestId('gcs-person-back')).toBeTruthy();
     expect(page.getByTestId('gcs-broadcastinfo-close')).toBeTruthy();
     expect(page.getByTestId('gcs-broadcastinfo-tab-read')).toBeTruthy();
     expect(page.getByTestId('gcs-broadcastinfo-tab-pending')).toBeTruthy();
@@ -287,13 +305,22 @@ test.describe('Events Chat interactive controls — addressable + mount smoke', 
     expect(page.getByTestId('gcs-delete-overlay')).toBeTruthy();
     expect(page.getByTestId('gcs-delete-cancel')).toBeTruthy();
     expect(page.getByTestId('gcs-delete-confirm')).toBeTruthy();
+    // Confirm before removing a participant.
+    expect(page.getByTestId('gcs-remove-overlay')).toBeTruthy();
+    expect(page.getByTestId('gcs-remove-cancel')).toBeTruthy();
+    expect(page.getByTestId('gcs-remove-confirm')).toBeTruthy();
     expect(page.getByTestId('gcs-create-overlay')).toBeTruthy();
     expect(page.getByTestId('gcs-create-close')).toBeTruthy();
     expect(page.getByTestId('gcs-create-name')).toBeTruthy();
     expect(page.getByTestId('gcs-create-image-input')).toBeTruthy();
     expect(page.getByTestId('gcs-create-image-btn')).toBeTruthy();
     expect(page.getByTestId('gcs-create-image-remove')).toBeTruthy();
-    expect(page.getByTestId('gcs-create-event')).toBeTruthy();
+    // Linked event picker in the create dialog (replaced the gcs-create-event dropdown).
+    expect(page.getByTestId('gcs-create-event-field')).toBeTruthy();
+    expect(page.getByTestId('gcs-create-event-search')).toBeTruthy();
+    expect(page.getByTestId('gcs-create-event-search-clear')).toBeTruthy();
+    expect(page.getByTestId('gcs-create-event-none')).toBeTruthy();
+    expect(page.getByTestId('gcs-create-event-option')).toBeTruthy();
     expect(page.getByTestId('gcs-create-search')).toBeTruthy();
     expect(page.getByTestId('gcs-create-search-clear')).toBeTruthy();
     expect(page.getByTestId('gcs-create-import-input')).toBeTruthy();
@@ -301,7 +328,6 @@ test.describe('Events Chat interactive controls — addressable + mount smoke', 
     expect(page.getByTestId('gcs-create-import-sample')).toBeTruthy();
     expect(page.getByTestId('gcs-create-selectall')).toBeTruthy();
     expect(page.getByTestId('gcs-create-person')).toBeTruthy();
-    expect(page.getByTestId('gcs-create-person-admin')).toBeTruthy();
     expect(page.getByTestId('gcs-create-cancel')).toBeTruthy();
     expect(page.getByTestId('gcs-create-save')).toBeTruthy();
     expect(page.getByTestId('gcs-audience-overlay')).toBeTruthy();
@@ -332,5 +358,12 @@ test.describe('Events Chat interactive controls — addressable + mount smoke', 
     expect(page.getByTestId('gcs-import-close')).toBeTruthy();
     expect(page.getByTestId('gcs-import-showall')).toBeTruthy();
     expect(page.getByTestId('gcs-richbody-link')).toBeTruthy();
+    // Announcements (A&H / chatxadmin), announcement-card edit + reaction picker, composer emoji picker.
+    expect(page.getByTestId('gcs-composer-announce')).toBeTruthy();
+    expect(page.getByTestId('gcs-ann-edit')).toBeTruthy();
+    expect(page.getByTestId('gcs-ann-picker-emoji')).toBeTruthy();
+    expect(page.getByTestId('gcs-composer-emoji')).toBeTruthy();
+    expect(page.getByTestId('gcs-composer-emoji-close')).toBeTruthy();
+    expect(page.getByTestId('gcs-composer-emoji-pick')).toBeTruthy();
   });
 });
