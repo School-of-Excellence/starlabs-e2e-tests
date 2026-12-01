@@ -519,6 +519,10 @@ async function seedJourney() {
       // the ADMIN's base, so this cannot move any coach-scoped JC-Health number (JCH-01..12).
       customersupporttickets: p.pf === `${TESTRUNID}_pf_hc_x` ? 2 : 0,
       activejourney: ID.J1,
+      // JCH-20 uP! count: B has consumed two of the app's UP_LIVE_PRODUCT_IDS plus one other product (the
+      // negative control the count must skip); everyone else has consumed nothing. Product ids only — none
+      // matches the /continuity|referral/ opportunity rules, so no other JCH figure moves.
+      consumedproducts: p.pf === `${TESTRUNID}_pf_hc_b` ? ['0ayiNALL1HDVvCXDHcZ4', 'Rq9cu2Z3FSuILXdwYtca', `${TESTRUNID}_prod_not_up`] : [],
       pp_totalpaid: '0', pp_totalpurchasevalue: '0', ...tag,
     });
   }
