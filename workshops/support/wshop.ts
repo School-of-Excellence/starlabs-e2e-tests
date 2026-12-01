@@ -713,7 +713,7 @@ export const wsAccessKeys = [
 export const wsLimitedGrants = ['qanda', 'export'];
 
 /** The three shared lists, as the app stores them. */
-export async function workshopAdminLists(): Promise<{ dashboardAdmins: string[]; editAccess: string[]; newUsersAccess: string[]; clearWorkshop: string[] }> {
+export async function workshopAdminLists(): Promise<{ dashboardAdmins: string[]; editAccess: string[]; newUsersAccess: string[]; clearWorkshop: string[]; partialDashboard: string[] }> {
   const admin = seed.initAdmin();
   const snap = await admin.firestore().collection('static meta data').doc('Workshop Admin').get();
   const d: any = snap.exists ? (snap.data() || {}) : {};
@@ -723,6 +723,7 @@ export async function workshopAdminLists(): Promise<{ dashboardAdmins: string[];
     editAccess: list(d.workshopeditaccess),
     newUsersAccess: list(d.workshopnewusersaccess),
     clearWorkshop: list(d.clearworkshop),
+    partialDashboard: list(d.workshopdashboardpartial),
   };
 }
 
@@ -783,6 +784,12 @@ export async function resetWorkshopAdminLists(): Promise<void> {
     testrunid: RUN,
     _testdata: true,
   });
+}
+
+/** PRECONDITION write: replace only the shared Partial dashboard list (reset with resetWorkshopAdminLists). */
+export async function setWorkshopPartialList(ids: string[]): Promise<void> {
+  const admin = seed.initAdmin();
+  await admin.firestore().collection('static meta data').doc('Workshop Admin').set({ workshopdashboardpartial: ids }, { merge: true });
 }
 
 /** PRECONDITION write: replace only the shared Clear list (reset with resetWorkshopAdminLists). */
