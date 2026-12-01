@@ -509,6 +509,33 @@ test.describe('Journey — JC Health (finance tiles, Needs-attention rule, A&H t
     await deleteDocsByField('healthtracker_activity', 'note', doneNote);
   });
 
+  test('JCH-20 the slide-over shows the uP! count: consumed uP! Live products only, other products skipped', async ({ page }) => {
+    // App (Sashong 86f656ef): upCount = opportunitiesConsumed (participant metadata.consumedproducts) ∩ UP_LIVE_PRODUCT_IDS.
+    // Seed: B consumed two uP! Live ids + one other product; F consumed nothing. The expected numbers are re-derived
+    // here from the seeded metadata docs, not from anything the test wrote.
+    const UP_LIVE = ['0ayiNALL1HDVvCXDHcZ4', 'N0MhGQnxP9S8TdavuRJR', 'Rq9cu2Z3FSuILXdwYtca'];
+    const upOf = async (pf: string) => {
+      const [m] = await queryWhere('participant metadata', [['profileid', '==', pf]]) as any[];
+      return (m?.consumedproducts || []).filter((id: string) => UP_LIVE.includes(id)).length;
+    };
+    const expB = await upOf(P.B.pf);
+    const expF = await upOf(P.F.pf);
+    expect(expB, 'JCH-20 precondition: B consumed exactly two uP! Live products (the third id is not uP!)').toBe(2);
+    expect(expF, 'JCH-20 precondition: F consumed none').toBe(0);
+
+    await openDashboard(page);
+    await openParticipants(page);
+    const so = page.locator('app-participant-slideover');
+
+    await row(page, P.B.name).click();
+    await expect(so.getByTestId('jcso-up-count'), 'JCH-20: B shows 2 — the non-uP! product is not counted').toHaveText(String(expB), { timeout: 30_000 });
+    await page.keyboard.press('Escape');
+    await expect(so).toHaveCount(0, { timeout: 10_000 });
+
+    await row(page, P.F.name).click();
+    await expect(so.getByTestId('jcso-up-count'), 'JCH-20: F shows 0').toHaveText(String(expF), { timeout: 30_000 });
+  });
+
   test('JCH-17 the Defaulted mini card filters Participants to the defaulted participant and says how many show', async ({ page }) => {
     await openDashboard(page);
     await openParticipants(page);
