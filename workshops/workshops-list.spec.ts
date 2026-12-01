@@ -13,6 +13,7 @@
 //     Firestore (app output vs known input) — the seed only supplies the pre-existing doc.
 import { test, expect } from '@playwright/test';
 import {
+  showAllWorkshops,
   wsActors, wsIds, installWshopStubs, loginAsWshopAdmin, resetWorkshopInactive,
   clearPopupBanner, seedListFilterWorkshops, clearListFilterWorkshops, wsListFilterTitles,
   countLiveNotCompletedWorkshops, wsListFilterIds, popupBannerArray, popupBannerDoc, seedLegacyPopupBanner, wsPopupBannerLegacy,
@@ -36,6 +37,7 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
   test('WS-01 /workshops renders the live workshopconfiguration stream (seeded workshop appears)', async ({ page }) => {
     await loginAsWshopAdmin(page);
     await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
     await expect(page).toHaveURL(/workshops/, { timeout: 30_000 });
 
     // [REAL-UI] the component subscribes to collectionData('workshopconfiguration') and renders one
@@ -58,6 +60,7 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
   test('WS-03 active-status filter never shows more rows than the live count of active workshops', async ({ page }) => {
     await loginAsWshopAdmin(page);
     await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
     await expect(page).toHaveURL(/workshops/, { timeout: 30_000 });
 
     // Wait for the table to populate before filtering.
@@ -65,7 +68,8 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
 
     // [REAL-UI] click the "Active" filter chip; it keeps not-completed workshops with ANY of the app,
     // web or EiFlix mobile switches on (2026-10-15).
-    await page.getByRole('button', { name: /^Active$/ }).click();
+    // By its hook, not its label: since 2026-12-01 the chip also shows a count ("Active 4").
+    await page.getByTestId('wor-status-filter-8').click();
 
     // The seeded inactive workshop must DISAPPEAR (the filter is the app computing over its stream).
     await expect(
@@ -92,6 +96,7 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
     test('WS-64 Active includes web-only and mobile-only workshops, Inactive is all switches off, Type narrows the list', async ({ page }) => {
       await loginAsWshopAdmin(page);
       await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+      await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
       const rows = page.locator('table.workshops-table tr.mat-mdc-row, table.workshops-table tr[mat-row]');
       const row = (t: string) => rows.filter({ hasText: t });
       const web = row(wsListFilterTitles.WEB), mobile = row(wsListFilterTitles.MOBILE), done = row(wsListFilterTitles.DONE);
@@ -169,6 +174,7 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
       expect(before!.eiflixmobileactive, 'WS-65: starts live on EiFlix mobile only').toBe(true);
       await loginAsWshopAdmin(page);
       await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+      await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
       const row = page.locator('table.workshops-table tr.mat-mdc-row').filter({ hasText: wsListFilterTitles.MOBILE });
       const toggle = row.getByTestId('wor-change-on-workshop-mobile-status-change');
       await expect(toggle, 'WS-65: the EiFlix Mobile toggle renders').toBeVisible({ timeout: 30_000 });
@@ -203,6 +209,7 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
     try {
       await loginAsWshopAdmin(page);
       await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+      await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
       await page.getByTestId('wor-actions-menu').click();   // header actions live in one menu (2026-10-16)
       await page.getByTestId('wor-open-eiflix-banner-dialog-4').click();
 
@@ -245,6 +252,7 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
     try {
       await loginAsWshopAdmin(page);
       await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+      await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
       await page.getByTestId('wor-actions-menu').click();
       await page.getByTestId('wor-open-eiflix-banner-dialog-4').click();
 
@@ -294,6 +302,7 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
     try {
       await loginAsWshopAdmin(page);
       await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+      await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
       await page.getByTestId('wor-actions-menu').click();
       await page.getByTestId('wor-open-eiflix-banner-dialog-4').click();
 
@@ -345,43 +354,10 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
     }
   });
 
-  // ===========================================================================================
-  // WS-67 — the header has ONE Actions button; the former header buttons are its menu items
-  // ===========================================================================================
-  test('WS-67 the header shows one Actions button whose menu lists every workshop action', async ({ page }) => {
-    await loginAsWshopAdmin(page);
-    await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
-    const trigger = page.getByTestId('wor-actions-menu');
-    await expect(trigger, 'WS-67: the Actions button renders').toBeVisible({ timeout: 30_000 });
-    await expect(page.locator('.header-actions > button'), 'WS-67: it is the only header button').toHaveCount(1);
-    // Closed menu: none of the actions are on the page.
-    await expect(page.getByTestId('wor-open-popup-banner-dialog-1'), 'WS-67: actions hidden until opened').toHaveCount(0);
-    await expect(page.getByTestId('wor-route-6')).toHaveCount(0);
+  // WS-67 moved (2026-12-01) to workshops-list-redesign.spec.ts (WLR-06): the header now has its own Create workshop
+  // button beside the More menu, and a case asserting the new header here would make the hub-ahead guard skip this
+  // whole file on app branches without it.
 
-    await trigger.click();
-    const items = page.locator('.mat-mdc-menu-panel [mat-menu-item], .mat-mdc-menu-panel .mat-mdc-menu-item');
-    // The admin may create workshops and open New Users, so all six actions are listed, New Workshop first.
-    await expect(items, 'WS-67: six actions for the admin').toHaveText(
-      [/New Workshop/, /Popup Banner/, /New Users/, /Referral Code/, /EiFlix Banner/, /Products/], { timeout: 15_000 });
-    await expect(page.getByTestId('wor-route-6')).toBeVisible();
-    await expect(page.getByTestId('wor-open-new-users-tab-2')).toBeVisible();
-    await expect(page.getByTestId('wor-open-refferalcode-dialog-3')).toBeVisible();
-    await expect(page.getByTestId('wor-route-to-products-5')).toBeVisible();
-
-    // An item still does its job: New Workshop opens the editor on a fresh id in a new tab.
-    const [editor] = await Promise.all([
-      page.context().waitForEvent('page'),
-      page.getByTestId('wor-route-6').click(),
-    ]);
-    await expect(editor, 'WS-67: New Workshop opens the workshop editor').toHaveURL(/\/workshopconfig\/[^/]+$/, { timeout: 30_000 });
-    await editor.close();
-  });
-
-  // ===========================================================================================
-  // WS-04 — toggling a workshop inactive→active WRITES active:true to Firestore (not just optimistic UI)
-  // ===========================================================================================
-  // Active column hidden in the list for now (operator 2026-10-15); restore with the column.
-  // While it is hidden the row's first switch is Completed, so this case must not run.
   test.skip('WS-04 activating a workshop via the slide-toggle writes active:true to Firestore', async ({ page }) => {
     // Precondition (anti-circular): force the pivot workshop back to inactive (idempotent re-runs).
     await resetWorkshopInactive();
@@ -391,6 +367,7 @@ test.describe('Workshops — list + configuration (real UI, anti-circular)', () 
 
     await loginAsWshopAdmin(page);
     await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
 
     // [REAL-UI] find the inactive workshop's row, accept the confirm(), flip its Active slide-toggle.
     const row = page.locator('tr.mat-mdc-row, tr[mat-row]').filter({ hasText: `Inactive Workshop ${RUN}` });
@@ -489,6 +466,7 @@ test.describe('Workshops — popup banner stores an array of banners', () => {
 
     await loginAsWshopAdmin(page);
     await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
     await page.getByTestId('wor-actions-menu').click();   // header actions live in one menu (2026-10-16)
     await page.getByTestId('wor-open-popup-banner-dialog-1').click();
 
@@ -542,6 +520,7 @@ test.describe('Workshops — popup banner stores an array of banners', () => {
   test('WS-47 switching between banners keeps each one\'s edits, and removing one drops only it', async ({ page }) => {
     await loginAsWshopAdmin(page);
     await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
     await page.getByTestId('wor-actions-menu').click();   // header actions live in one menu (2026-10-16)
     await page.getByTestId('wor-open-popup-banner-dialog-1').click();
 

@@ -129,6 +129,7 @@
 // test's own sort of the seeded instants.
 import { test, expect, Page } from '@playwright/test';
 import {
+  showAllWorkshops,
   wsIds, wsProfileIds, wsMetaNames, wsListFilterIds, wsListFilterTitles,
   installWshopStubs, loginAsWshopAdmin, loginAsWshopLimited, alignWorkshopMetadataNames,
   resetWorkshopInactive, seedListFilterWorkshops, clearListFilterWorkshops,
@@ -512,6 +513,7 @@ test.describe('Workshop Live — the Live button and /workshoplive/:id (real UI,
 
       await loginAsWshopAdmin(page);
       await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+      await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
       for (const c of cases) {
         const row = listRow(page, c.title);
         await expect(row, `WLV-01: the ${c.title} row renders`).toHaveCount(1, { timeout: 30_000 });
@@ -539,6 +541,7 @@ test.describe('Workshop Live — the Live button and /workshoplive/:id (real UI,
   test('WLV-02 clicking Live opens /workshoplive/<id> in a new tab, headed with the workshop title', async ({ page, context }) => {
     await loginAsWshopAdmin(page);
     await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
     const button = listRow(page, L.titles.LIVE).getByTestId('wor-live');
     await expect(button, 'WLV-02: the Live button renders on the feed workshop').toBeVisible({ timeout: 30_000 });
 
@@ -752,6 +755,7 @@ test.describe('Workshop Live — the Live button and /workshoplive/:id (real UI,
 
     await loginAsWshopLimited(page);
     await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
     await expect(listRow(page, L.titles.LIVE).getByTestId('wor-live'), 'WLV-07: the Live button is not gated')
       .toBeVisible({ timeout: 30_000 });
     await openLive(page, L.LIVE);

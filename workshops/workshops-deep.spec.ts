@@ -18,6 +18,7 @@
 //     production comms endpoint was hit (the prod firewall captured zero prod-CF escapes).
 import { test, expect } from '@playwright/test';
 import {
+  showAllWorkshops,
   wsIds, wsProfileIds, wsProductNames, wsActors, installWshopStubs, installWshopStubsCapturingProdBlocks,
   loginAsWshopAdmin, loginAsWshopMover, resetWorkshopConfigBaseline, cleanEnrollmentForP2,
   cleanDuplicateWorkshops, wsAllowEdit, seedAllowEditConfig, cleanAllowEditConfig,
@@ -500,6 +501,7 @@ test.describe('Workshops deep — duplicate write + legacy route smokes', () => 
     try {
       await loginAsWshopAdmin(page);
       await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+      await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
       await expect(page).toHaveURL(/workshops/, { timeout: 30_000 });
 
       // hasText with a STRING is a case-insensitive SUBSTRING match, and the seed deliberately carries

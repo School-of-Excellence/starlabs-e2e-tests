@@ -77,6 +77,7 @@
 import { test, expect, Page, Locator, Route } from '@playwright/test';
 import { readFileSync } from 'fs';
 import {
+  showAllWorkshops,
   installWshopStubs, loginAsWshopAdmin, readCsvRows,
   wsSignups, SignupPersonKey, seedSignupsWorld, clearSignupsWorld, resetSignupSwitchWorkshop, enrolSignupLate, unenrolSignupLate,
 } from './support/wshop';
@@ -463,6 +464,7 @@ test.describe('Workshop dashboard — New Sign-ups', () => {
       const listGuard = attachConsoleGuard(list);
       await installWshopStubs(list);
       await list.goto('/workshops', { waitUntil: 'domcontentloaded' });
+      await showAllWorkshops(list); // /workshops opens on Active since 2026-12-01
       const row = list.locator('table.workshops-table tr.mat-mdc-row').filter({ hasText: S.titles.SWITCH });
       const sw = row.getByTestId('wor-change-on-workshop-completed-change-16').locator('button[role="switch"]');
       await expect(sw, 'WSU-04: the Completed switch renders').toBeVisible({ timeout: 45_000 });

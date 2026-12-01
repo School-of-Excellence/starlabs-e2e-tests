@@ -33,6 +33,7 @@
 // All reads are single-doc gets — NO composite index needed.
 import { test, expect, Page } from '@playwright/test';
 import {
+  showAllWorkshops,
   wsIds, wsMetaNames, wsProfileIds, wsAccessKeys, wsLimitedGrants,
   installWshopStubs, loginAsWshopAdmin, loginAsWshopLimited, alignWorkshopMetadataNames,
   workshopAdminLists, workshopDashboardAccess, resetDashboardAccess, resetWorkshopAdminLists,
@@ -203,6 +204,7 @@ test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circ
   test('WDA-05 limited can browse /workshops but cannot create, edit, duplicate or switch', async ({ page }) => {
     await loginAsWshopLimited(page);
     await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    await showAllWorkshops(page); // /workshops opens on Active since 2026-12-01
 
     // [REAL-UI] the positive half — the list itself renders, so the negatives are about the gate.
     const dashRow = page.locator('tr.mat-mdc-row, tr[mat-row]').filter({ hasText: `Dashboard Workshop ${RUN}` });

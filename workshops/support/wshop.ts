@@ -4272,3 +4272,92 @@ export async function clearSignupsWorld(): Promise<void> {
     ...signupEnrolments().map(e => drop('workshop participant enrolled', e.id)),
   ]);
 }
+
+
+// =================================================================================================
+// 2026-12-01 — /workshops opens on the Active filter, and has a Test mode filter (workshops-list-default-testmode.spec.ts,
+// WLT-*). Plan: starlabs-angular specs/journals/2026-12-01-workshops-test-mode-filter.md.
+// =================================================================================================
+
+/**
+ * /workshops opens on Active since 2026-12-01. A spec that looks for workshops of ANY status picks All first; on older
+ * app branches, which already open on All, the click changes nothing.
+ */
+export async function showAllWorkshops(page: Page): Promise<void> {
+  const all = page.getByTestId('wor-status-filter-7');
+  await all.waitFor({ state: 'visible', timeout: 45_000 });
+  await all.click();
+}
+
+/**
+ * The test-mode world: four workshops of its own (W_INACTIVE from the base seed is the plain inactive control).
+ *   LIVE   live, in test mode        → Active (default) AND Test mode; both chips
+ *   DRAFT  off, in test mode         → Test mode only
+ *   DONE   completed, in test mode   → Test mode only (completed is never Active)
+ *   PLAIN  live, NOT in test mode    → Active only — the Test mode negative control
+ */
+export const wsTestMode = {
+  ids: {
+    LIVE: `${RUN}_W_tm_live`, DRAFT: `${RUN}_W_tm_draft`, DONE: `${RUN}_W_tm_done`, PLAIN: `${RUN}_W_tm_plain`,
+    ENDED: `${RUN}_W_tm_ended`, ENDTEST: `${RUN}_W_tm_endtest`,
+  },
+  titles: {
+    LIVE: `TM Live Check ${RUN}`,
+    DRAFT: `TM Hidden Draft ${RUN}`,
+    DONE: `TM Finished Pilot ${RUN}`,
+    PLAIN: `Plain Live Check ${RUN}`,
+    ENDED: `Overdue Closeout ${RUN}`,
+    ENDTEST: `TM Expired Trial ${RUN}`,
+  },
+};
+
+/**
+ * The redesign world (2026-12-01), dates relative to now:
+ *   LIVE   live + test mode, running (−2d → +5d)   → Live now, Running today,
+ *                                                     Needs attention "live but still in test mode"
+ *   PLAIN  live, starts in 5 days (+5d → +12d)     → Live now, Starting soon
+ *   DRAFT  off + test mode, starts in 2 days        → Test mode, Starting soon
+ *   DONE   completed 3 days ago, test mode          → Completed (in the last 30 days), Test mode
+ *   ENDED  off, ended 2 days ago, NOT completed     → Needs attention "ended, not marked completed"
+ *   ENDTEST  off + test mode, ended 2 days ago      → NOT in Needs attention (test workshops are left out)
+ */
+export async function seedTestModeWorkshops(): Promise<void> {
+  const admin = seed.initAdmin();
+  const db = admin.firestore();
+  const T = admin.firestore.Timestamp;
+  const tag = { testrunid: RUN, _testdata: true };
+  const at = (days: number, h = 9) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return T.fromDate(d); };
+  const M = wsTestMode;
+  const mk = (key: keyof typeof M.ids, startDay: number, endDay: number, extra: Record<string, any>) =>
+    db.collection('workshopconfiguration').doc(M.ids[key]).set({
+      docid: M.ids[key], active: false, webactive: false, eiflixmobileactive: false, workshopcompleted: false,
+      categorybased: false, atcmodel: null, workshoptype: 'liveworkshop', created: at(-30),
+      detailpage: {
+        type: 'workshop', title: M.titles[key], shortdescription: 'seeded redesign',
+        workshopStartDate: at(startDay), workshopEndDate: at(endDay, 18), registrationStartDate: at(startDay - 7), registrationEndDate: at(startDay - 1),
+      },
+      ...extra, ...tag,
+    });
+  await Promise.all([
+    mk('LIVE', -2, 5, { active: true, testmode: true }),
+    mk('PLAIN', 5, 12, { active: true, testmode: false }),
+    mk('DRAFT', 2, 9, { testmode: true }),
+    mk('DONE', -20, -5, { active: true, workshopcompleted: true, workshopcompletedat: at(-3), testmode: true }),
+    mk('ENDED', -20, -2, {}),
+    mk('ENDTEST', -20, -2, { testmode: true }),
+  ]);
+}
+
+/** WLR-07's finally: the workshop back to not completed (no completion date). */
+export async function resetWorkshopNotCompleted(id: string): Promise<void> {
+  const admin = seed.initAdmin();
+  await admin.firestore().collection('workshopconfiguration').doc(id)
+    .set({ workshopcompleted: false, workshopcompletedat: admin.firestore.FieldValue.delete() }, { merge: true });
+}
+
+export async function clearTestModeWorkshops(): Promise<void> {
+  const db = seed.initAdmin().firestore();
+  await Promise.all([
+    ...Object.values(wsTestMode.ids).map(id => db.collection('workshopconfiguration').doc(id).delete().catch(() => undefined)),
+  ]);
+}
