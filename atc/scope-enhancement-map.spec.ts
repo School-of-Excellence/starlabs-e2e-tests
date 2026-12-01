@@ -1,4 +1,4 @@
-// scope-enhancement-map.spec.ts — /scope-enhancement-atc-map (SEM-01..11), EMULATOR ONLY.
+// scope-enhancement-map.spec.ts — /scope-enhancement-atc-map (SEM-01..12), EMULATOR ONLY.
 // Plan: specs/plans/2026-11-30-scope-enhancement-atc-map.md · app: src/app/ATC-Ops/scope-enhancement-map/
 //
 // Hook prefixes (one per component): `sem` — screen · `sem-import` — import dialog · `sem-fv` — forms dialog ·
@@ -379,6 +379,38 @@ test.describe('ATC — Scope Enhancement ↔ ATC map (real UI, emulator only)', 
     expect(ids.filter((i) => text.includes(i)), 'no document id on the page').toEqual([]);
     await page.getByTestId('sem-fv-close').click();
     expect(ids.filter((i) => logs.some((l) => l.includes(i))), 'no document id in the console').toEqual([]);
+  });
+
+  test('SEM-12 a video link alone can be saved (transcript optional), and shows as "No transcript saved"', async ({ page }) => {
+    await seedEpisodes();
+    await openLoaded(page, 4);
+    await row(page, P.kavya).getByTestId('sem-row-paste').click();
+    await expect(page.getByTestId('sem-tx-save')).toBeDisabled();          // nothing entered yet
+    await page.getByTestId('sem-tx-video-input').fill(SCL);
+    await expect(page.getByTestId('sem-tx-video-ok')).toBeVisible();
+    await expect(page.getByTestId('sem-tx-save')).toBeEnabled();           // link alone is enough
+    await page.getByTestId('sem-tx-input').fill('too short');              // a filled-in transcript must still be valid
+    await expect(page.getByTestId('sem-tx-save')).toBeDisabled();
+    await page.getByTestId('sem-tx-input').fill('');
+    await page.getByTestId('sem-tx-save').click();
+
+    await expect(row(page, P.kavya).getByTestId('sem-row-video-yes')).toBeVisible({ timeout: 20_000 });
+    await expect(row(page, P.kavya).getByTestId('sem-row-tx-no')).toBeVisible();
+    const d = await waitFor(async () => { const x = await atcDoc(`${COLL}/${ID.e3}`); return x?.video_url ? x : null; }, 'video saved');
+    expect(d.video_url_shared).toBe(SCL);
+    expect(d).not.toHaveProperty('transcript_text');
+    expect(d.savedby?.name).toBeTruthy();
+
+    // reopening shows the saved link and "No transcript saved"; the transcript can be added later
+    await row(page, P.kavya).getByTestId('sem-row-view-tx').click();
+    await expect(page.getByTestId('sem-tx-video-saved')).toContainText('SE session 1.mp4');
+    await expect(page.getByTestId('sem-tx-text-none')).toBeVisible();
+    await page.getByTestId('sem-tx-replace').click();
+    await expect(page.getByTestId('sem-tx-video-input')).toHaveValue(SCL);
+    await page.getByTestId('sem-tx-input').fill(TRANSCRIPT('kavya'));
+    await page.getByTestId('sem-tx-save').click();
+    await expect(row(page, P.kavya).getByTestId('sem-row-tx-yes')).toBeVisible({ timeout: 20_000 });
+    expect((await atcDoc(`${COLL}/${ID.e3}`))?.video_url_shared).toBe(SCL);   // link kept
   });
 
   test('SEM-11 a healthy load shows no error banner; the transcript dialog shows no error before a save', async ({ page }) => {
