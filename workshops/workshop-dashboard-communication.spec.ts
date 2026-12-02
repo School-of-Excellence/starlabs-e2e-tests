@@ -597,13 +597,14 @@ test.describe('Workshop dashboard — Exist Users Enrolled card + Communication 
       await expect(chips(row2).filter({ hasText: 'Ready to Start' }), 'WDC-13: p0 is ready').toHaveText(/^\s*1 Ready to Start\s*$/);
       await expect(chips(row2).filter({ hasText: /\bNot Started/ }), 'WDC-13: Not Started excludes the ready one').toHaveText(/^\s*1 Not Started\s*$/);
 
-      // Row 3 (zoom call): no status chips, and the Zoom Call Action button is parked.
+      // Row 3 (zoom call): no status chips, and no Zoom attendance controls (removed 2026-12-01: attendance is no longer
+      // recorded; the Zoom Call Action had been parked since 2026-09-21).
       const row3 = rows.nth(2);
       await expect(row3).toContainText('Live Call');
       await expect(chips(row3), 'WDC-13: a zoom row carries no status chips').toHaveCount(0);
       await row3.locator('.cpo-card-hd').click();
       await expect(row3.locator('.cpo-actions .cpo-chip'), 'WDC-13: no status buttons when expanded either').toHaveCount(0);
-      await expect(row3.getByTestId('wd-open-zoom-dialog-32'), 'WDC-13: Zoom Call Action is parked').toHaveCount(0);
+      await expect(row3.getByRole('button', { name: /Zoom (Call Action|Attendees)/i }), 'WDC-13: no Zoom attendance controls').toHaveCount(0);
 
       // Sub-challenge rows: expand row 2 — its step 2.1 shows p0 as Ready to Start (Module One done) and
       // p1 as Not Started (blocked), split not merged. A step has no In Progress chip (done or not).

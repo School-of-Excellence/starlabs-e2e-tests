@@ -15,7 +15,7 @@ test.describe('New-Workshop — child/dialog components: control inventory (addr
     await loginAsWshopAdmin(page);
   });
 
-  // workshop-dashboard/workshop-dashboardv2.component.html — prefix wd1 (74 controls)
+  // workshop-dashboard/workshop-dashboardv2.component.html — prefix wd1 (72 controls)
   test.fixme('workshop-dashboard/workshop-dashboardv2.component.html controls addressable [wd1]', async ({ page }) => {
     await expect(page.getByTestId('wd1-load-workshop-dashboard-1').first(), 'wd1-load-workshop-dashboard-1 should be addressable once its parent opens it').toBeVisible();
     await expect(page.getByTestId('wd1-open-qadialog-2').first(), 'wd1-open-qadialog-2 should be addressable once its parent opens it').toBeVisible();
@@ -44,8 +44,6 @@ test.describe('New-Workshop — child/dialog components: control inventory (addr
     await expect(page.getByTestId('wd1-on-challenge-main-status-click-25').first(), 'wd1-on-challenge-main-status-click-25 should be addressable once its parent opens it').toBeVisible();
     await expect(page.getByTestId('wd1-on-challenge-main-status-click-26').first(), 'wd1-on-challenge-main-status-click-26 should be addressable once its parent opens it').toBeVisible();
     await expect(page.getByTestId('wd1-on-challenge-main-status-click-27').first(), 'wd1-on-challenge-main-status-click-27 should be addressable once its parent opens it').toBeVisible();
-    await expect(page.getByTestId('wd1-open-zoom-dialog-28').first(), 'wd1-open-zoom-dialog-28 should be addressable once its parent opens it').toBeVisible();
-    await expect(page.getByTestId('wd1-open-zoom-attendees-29').first(), 'wd1-open-zoom-attendees-29 should be addressable once its parent opens it').toBeVisible();
     await expect(page.getByTestId('wd1-on-status-click-30').first(), 'wd1-on-status-click-30 should be addressable once its parent opens it').toBeVisible();
     await expect(page.getByTestId('wd1-export-participants-to-csv-31').first(), 'wd1-export-participants-to-csv-31 should be addressable once its parent opens it').toBeVisible();
     await expect(page.getByTestId('wd1-clear-table-filters-32').first(), 'wd1-clear-table-filters-32 should be addressable once its parent opens it').toBeVisible();
@@ -463,17 +461,6 @@ test.describe('New-Workshop — child/dialog components: control inventory (addr
     await expect(page.getByTestId('mu-remove-5').first(), 'mu-remove-5 should be addressable once its parent opens it').toBeVisible();
     await expect(page.getByTestId('mu-apply-url-6').first(), 'mu-apply-url-6 should be addressable once its parent opens it').toBeVisible();
     await expect(page.getByTestId('mu-copy-url-7').first(), 'mu-copy-url-7 should be addressable once its parent opens it').toBeVisible();
-  });
-
-  // workshop-dashboard/zoom-call/zoom-call.component.html — prefix zc (7 controls)
-  test.fixme('workshop-dashboard/zoom-call/zoom-call.component.html controls addressable [zc]', async ({ page }) => {
-    await expect(page.getByTestId('zc-file-input-1').first(), 'zc-file-input-1 should be addressable once its parent opens it').toBeVisible();
-    await expect(page.getByTestId('zc-change-on-file-change-2').first(), 'zc-change-on-file-change-2 should be addressable once its parent opens it').toBeVisible();
-    await expect(page.getByTestId('zc-export-to-csv-3').first(), 'zc-export-to-csv-3 should be addressable once its parent opens it').toBeVisible();
-    await expect(page.getByTestId('zc-delete-row-4').first(), 'zc-delete-row-4 should be addressable once its parent opens it').toBeVisible();
-    await expect(page.getByTestId('zc-start-edit-5').first(), 'zc-start-edit-5 should be addressable once its parent opens it').toBeVisible();
-    await expect(page.getByTestId('zc-on-close-6').first(), 'zc-on-close-6 should be addressable once its parent opens it').toBeVisible();
-    await expect(page.getByTestId('zc-on-update-7').first(), 'zc-on-update-7 should be addressable once its parent opens it').toBeVisible();
   });
 
   // product-page/add-product-web/add-product-web.component.html — prefix apw (3 controls)
