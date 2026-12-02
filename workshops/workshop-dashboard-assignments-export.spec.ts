@@ -6,8 +6,8 @@
 //           Files · Previous submissions · Completion notes. A typed answer is written in full; an upload is a count
 //           of files; previous submissions and notes are counts. NEGATIVE CONTROL: p1's upload is only 'finished'
 //           (not completed / in review / rework), so p1 has no row on the upload sheet.
-//   WAX-02  The button needs BOTH rights: someone with All Assignments but not Export sees the section and no button;
-//           given Export as well, the button appears.
+//   (WAX-02, "the button needs both rights", went with the 2026-12-02 access rules: Export and All Assignments are
+//   open to everyone who opens a dashboard — workshop-dashboard-access.spec.ts WDA-02 asserts the button for limited.)
 //
 // Recon: starlabs-angular src/app/New-Workshop/workshop-dashboard/workshop-dashboard.component.ts —
 //   exportAssignmentsToExcel(): confirm() first; names / emails from the dashboard's profile map; statusLabel
@@ -16,7 +16,7 @@
 //   assignmentresult.length; sheet name = title with \/?*[]: replaced, trimmed, cut to 28 characters.
 //   prepareAssignmentsList(): one group per (challenge, step) of type 'assignment' whose status is completed /
 //   inreview / rework, from the participant workshop docs of people whose enrolled status is 'enrolled'.
-//   canExportAssignments = can('export') && can('allassignments').
+//   canExportAssignments = can('export') && can('allassignments') — both open to everyone since 2026-12-02.
 //
 // THE WORLD (on W_DASH; teardownOverviewShape + resetDashboardAccess put it back):
 //   p0 (PW_A) — Reflection: completed typed answer, 1 previous submission, 2 completion notes
@@ -29,7 +29,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { readFileSync } from 'fs';
 import {
-  wsIds, wsProfileIds, wsP0CompletedAt, installWshopStubs, loginAsWshopAdmin, loginAsWshopLimited,
+  wsIds, wsProfileIds, wsP0CompletedAt, installWshopStubs, loginAsWshopAdmin,
   alignWorkshopMetadataNames, teardownOverviewShape, resetDashboardAccess,
 } from './support/wshop';
 import { readXlsx } from './support/xlsx-read';
@@ -152,19 +152,5 @@ test.describe('Workshop dashboard — All Assignments export', () => {
     expect(u0[5], 'WAX-01: the number of files').toBe('2');
     expect(row(uploadSheet!, p1.email), 'WAX-01: a finished-only upload is not listed').toBeUndefined();
     expect(uploadSheet!.rows.length, 'WAX-01: only p0 on the upload sheet').toBe(2);
-  });
-
-  test('WAX-02 Export needs both rights: All Assignments alone shows the section without the button', async ({ page }) => {
-    const fs = db() as any;
-    const settings = fs.collection('workshopsettings').doc(wsIds.W_DASH);
-    await settings.set({ dashboardaccess: { [wsProfileIds.limited]: ['allassignments'] } }, { merge: true });
-    await loginAsWshopLimited(page);
-    await openDashboard(page);
-    await expect(page.getByTestId('wdash-export-assignments'), 'WAX-02: no Export right → no button').toHaveCount(0);
-
-    // Positive pair: give Export too, reload → the button appears.
-    await settings.set({ dashboardaccess: { [wsProfileIds.limited]: ['allassignments', 'export'] } }, { merge: true });
-    await openDashboard(page);
-    await expect(page.getByTestId('wdash-export-assignments'), 'WAX-02: with both rights the button shows').toBeVisible();
   });
 });

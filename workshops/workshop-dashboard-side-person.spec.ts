@@ -6,7 +6,8 @@
 //           keyboard focus moved to the Participant Data heading (not lost with the closing panel)
 //   WDP-03  A not-started person (Not Started panel) has no data in this workshop: the item is disabled, says
 //           so, and clicking it does nothing (the menu stays open)
-//   WDP-04  Negative control: without the participant progress right (limited) the name is plain text
+//   (WDP-04 — without the participant progress right the name was plain text — went with the 2026-12-02 access
+//   rules: participant progress is open to everyone; workshop-dashboard-access.spec.ts WDA-03 asserts the menu.)
 //   WDP-05  Share Clicked on a workshop of its own: a sharer with NO enrolled doc here reads "Not enrolled in this
 //           workshop" (disabled; clicking leaves the menu open), although they are enrolled and started in ANOTHER
 //           workshop; in the same panel the enrolled-not-started sharer reads "Not started — no data in this
@@ -45,8 +46,7 @@
 // guard (scripts/readiness/landed-specs.cjs) skips this FILE on app branches that predate it.
 //
 // THE WORLD (seed-workshops.js §5 + §6c, unchanged): on W_DASH, p0 is 'enrolled' with a participant workshop doc
-// (a progress row) and p1 is 'enrollednotstarted' (no progress row). `limited` has ['qanda','export'] on
-// W_DASH — no participant progress right. Names are the CF-owned metadata names (alignWorkshopMetadataNames).
+// (a progress row) and p1 is 'enrollednotstarted' (no progress row). Names are the CF-owned metadata names (alignWorkshopMetadataNames).
 //
 // WDP-05/06 WORLD (seedPersonMenuWorld in support/wshop.ts — its OWN workshops; W_DASH is untouched):
 //   PMENU  evergreen + paid (so Share Clicked and Purchase exist). Share Clicked = outsider, waiting, started;
@@ -58,8 +58,8 @@
 // case expects follows from the data, not from the seed's intent.
 import { test, expect, Page, Locator } from '@playwright/test';
 import {
-  wsIds, wsMetaNames, installWshopStubs, loginAsWshopAdmin, loginAsWshopLimited, alignWorkshopMetadataNames,
-  resetParticipantWorkshopP0, wsLimitedGrants,
+  wsIds, wsMetaNames, installWshopStubs, loginAsWshopAdmin, alignWorkshopMetadataNames,
+  resetParticipantWorkshopP0,
   wsPmenu, seedPersonMenuWorld, clearPersonMenuWorld, wsAddIds, wsAddNames,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
@@ -189,18 +189,6 @@ test.describe('Workshop dashboard — side panel person menu', () => {
     await expect(page.locator('aside.participant-panel'), 'WDP-03: the panel stays open').toHaveClass(/panel-visible/);
     await expect(page.locator('#participantDataCard'), 'WDP-03: nobody was selected').toContainText('No Participant Selected');
     await expect(page.locator('#participantDataCard .wdx-pd-name')).toHaveCount(0);
-  });
-
-  test('WDP-04 without the participant progress right the name is plain text', async ({ page }) => {
-    expect(wsLimitedGrants, 'WDP-04 precondition: limited has no participant progress right').not.toContain('participantprogress');
-    await loginAsWshopLimited(page);
-    await openDashboard(page);
-    await page.getByTestId('wd-on-metric-click-6').click({ timeout: 45_000 });
-    const card = panelCard(page, wsMetaNames.p0);
-    await expect(card, 'WDP-04: p0 is listed').toBeVisible({ timeout: 30_000 });
-    await expect(card.locator('.participant-name'), 'WDP-04: the name still shows').toHaveText(wsMetaNames.p0);
-    expect(await card.locator('.participant-name').evaluate(el => el.tagName), 'WDP-04: as plain text').toBe('SPAN');
-    await expect(page.getByTestId('wd-side-person-name'), 'WDP-04: no menu trigger anywhere').toHaveCount(0);
   });
 });
 

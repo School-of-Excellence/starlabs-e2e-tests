@@ -21,12 +21,12 @@
 //     the sticky index) and ends inside it; the scroll is the app's, never the test's.
 //   • WDR-03 is the conditional link's positive half (evergreen world seeded, day nodes counted against
 //     evergreenWorkshopMeta.workshopDays in Firestore); WDR-01 holds its negative half (W_DASH is not
-//     evergreen). WDR-04 is the access negative: `limited` (granted qanda + export only) gets no
-//     Participant data / Submissions links and none of those sections, while the open links still render.
+//     evergreen). (WDR-04, the access negative, went with the 2026-12-02 rules: Participant data
+//     and the submissions are open to everyone who opens a dashboard — workshop-dashboard-access.spec.ts WDA-02.)
 // All reads are single-equality queries or single-doc gets — NO composite index needed.
 import { test, expect, Page, Locator } from '@playwright/test';
 import {
-  wsIds, wsEvergreenIds, installWshopStubs, loginAsWshopAdmin, loginAsWshopLimited,
+  wsIds, wsEvergreenIds, installWshopStubs, loginAsWshopAdmin,
   seedEvergreenExtended, clearEvergreenExtended,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
@@ -199,32 +199,6 @@ test.describe('Workshop dashboard redesign — section index (real UI, anti-circ
       await linkLandsSection(page, link, journey, 'bottom', 'WDR-03 Participant journey');
       await expect(page.getByTestId('wd-on-day-click-24').first(), 'WDR-03: the day track is on screen').toBeInViewport();
     });
-  });
-
-  // ===========================================================================================
-  // WDR-04 — links follow the access gate: no Participant data / Submissions without those rights
-  // ===========================================================================================
-  test('WDR-04 limited access hides the Participant data and Submissions links with their sections', async ({ page }) => {
-    await loginAsWshopLimited(page);
-    await openDashboard(page, wsIds.W_DASH);
-
-    // [REAL-UI] the positive half: the links nobody needs a right for are there for this person.
-    await expect(page.getByTestId('wdash-nav-glance'), 'WDR-04: At a glance renders for limited').toBeVisible();
-    await expect(page.getByTestId('wdash-nav-challenges')).toBeVisible();
-    await expect(page.getByTestId('wdash-nav-participants')).toBeVisible();
-    await expect(page.getByTestId('wdash-nav-platform')).toBeVisible();
-
-    // [ASSERT] no link to a section the person cannot see, and the sections really are absent.
-    await expect(page.getByTestId('wdash-nav-pdata'), 'WDR-04: no Participant data link without the participant progress right').toHaveCount(0);
-    await expect(page.locator('#participantDataCard')).toHaveCount(0);
-    await expect(page.getByTestId('wdash-nav-submissions'), 'WDR-04: no Submissions link without an archive right').toHaveCount(0);
-    await expect(page.locator('#wdx-submissions')).toHaveCount(0);
-    await expect(page.locator('h2.arc-title')).toHaveCount(0);
-    await expect(page.locator('nav.wdx-nav button'), 'WDR-04: four links in all').toHaveCount(4);
-
-    // The remaining links still work for this person.
-    await linkLandsSection(page, page.getByTestId('wdash-nav-participants'),
-      page.locator('#wdx-participants'), 'top', 'WDR-04 Participants');
   });
 
   // ===========================================================================================

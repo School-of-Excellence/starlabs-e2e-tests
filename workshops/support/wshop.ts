@@ -703,17 +703,14 @@ export async function cleanDuplicateWorkshops(title: string): Promise<void> {
 // than what the test set up, and restore the seeded shape afterwards.
 // =================================================================================================
 
-/** The eleven per-workshop actions, in the order the editor lists them. */
-export const wsAccessKeys = [
-  'sendcommunication', 'qanda', 'diagnose', 'clear', 'enroll', 'export',
-  'extend', 'participantprogress', 'allassignments', 'allforms', 'allvideoask',
-] as const;
-
-/** What the seed grants `limited` on W_DASH — and nothing else, anywhere. */
+/**
+ * What the seed grants `limited` on W_DASH — and nothing else, anywhere. Since 2026-12-02 'export' is open to
+ * everyone and no longer a tick: the app ignores it, and an editor save drops it (WDA-11, WCA-06).
+ */
 export const wsLimitedGrants = ['qanda', 'export'];
 
 /** The three shared lists, as the app stores them. */
-export async function workshopAdminLists(): Promise<{ dashboardAdmins: string[]; editAccess: string[]; newUsersAccess: string[]; clearWorkshop: string[]; partialDashboard: string[] }> {
+export async function workshopAdminLists(): Promise<{ dashboardAdmins: string[]; editAccess: string[]; newUsersAccess: string[]; clearWorkshop: string[] }> {
   const admin = seed.initAdmin();
   const snap = await admin.firestore().collection('static meta data').doc('Workshop Admin').get();
   const d: any = snap.exists ? (snap.data() || {}) : {};
@@ -723,7 +720,6 @@ export async function workshopAdminLists(): Promise<{ dashboardAdmins: string[];
     editAccess: list(d.workshopeditaccess),
     newUsersAccess: list(d.workshopnewusersaccess),
     clearWorkshop: list(d.clearworkshop),
-    partialDashboard: list(d.workshopdashboardpartial),
   };
 }
 
@@ -784,12 +780,6 @@ export async function resetWorkshopAdminLists(): Promise<void> {
     testrunid: RUN,
     _testdata: true,
   });
-}
-
-/** PRECONDITION write: replace only the shared Partial dashboard list (reset with resetWorkshopAdminLists). */
-export async function setWorkshopPartialList(ids: string[]): Promise<void> {
-  const admin = seed.initAdmin();
-  await admin.firestore().collection('static meta data').doc('Workshop Admin').set({ workshopdashboardpartial: ids }, { merge: true });
 }
 
 /** PRECONDITION write: replace only the shared Clear list (reset with resetWorkshopAdminLists). */

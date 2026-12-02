@@ -452,8 +452,10 @@ test.describe('Workshop dashboard — person menu: Manage tag', () => {
 
       await loginAsWshopLimited(page);
       await openDashboard(page);
-      // can('clear') is true here — the Clear button shows — yet Manage tag must not.
-      await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WPT-04b: the tick gives Clear').toBeVisible({ timeout: 45_000 });
+      // [REAL-UI] the dashboard rendered for limited (Q & A is ticked). Whether the Clear TICK shows the Clear button is
+      // not asserted here — it did until 2026-12-01 and does not since (Clear is the list only; WCA-04 owns that) — so
+      // this case holds on app branches either side of that change.
+      await expect(page.getByTestId('wd-open-qadialog-2'), 'WPT-04b: the dashboard rendered for limited').toBeVisible({ timeout: 45_000 });
       await openTotalEnrolled(page);
       await openPersonMenu(page, P0);
       await expect(page.getByTestId('wd-side-person-tags'), 'WPT-04b: the Clear tick gives no Manage tag').toHaveCount(0);

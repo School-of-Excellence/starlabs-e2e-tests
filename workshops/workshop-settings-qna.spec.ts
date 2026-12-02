@@ -20,7 +20,10 @@
 //   · NU Alpha is a still-new user (new_user_data only, no participant metadata row): the admins picker
 //     says "Nobody matches." for that name, while a participant's name in the same box does match.
 //   · WSQ-03: saving a grant change with Q&A untouched leaves the document without a q&a field.
-//   · The seeded grant for `limited` survives every Q&A save (the save touches only its own field).
+//   · The seeded grant for `limited` survives every Q&A save: its Q & A tick stays. Its stored 'export' is
+//     dropped by any Dashboard Access save since 2026-12-02 (Export is open to everyone, not a tick), so the
+//     survivor is ['qanda']. This file references `ws-access-open-note`, which landed with that rule, so the
+//     hub-ahead guard (scripts/readiness/landed-specs.cjs) skips it on app branches before it.
 // All reads are single-doc gets — NO composite index needed.
 import { test, expect, Page } from '@playwright/test';
 import {
@@ -47,6 +50,8 @@ async function openAccessSection(page: Page): Promise<void> {
   if (!(await page.getByTestId('ws-access-state').isVisible().catch(() => false))) await head.click();
   await expect(page.getByTestId('ws-access-state'), 'the section must finish loading its people')
     .toBeVisible({ timeout: 60_000 });
+  // The note on what everyone gets without a tick (2026-12-02) — also this file's gate (see the header).
+  await expect(page.getByTestId('ws-access-open-note'), 'the open-actions note renders').toContainText('need no tick');
   await expect(page.getByTestId('ws-qna-section'), 'the Q&A block renders inside Dashboard Access')
     .toBeVisible({ timeout: 15_000 });
 }
@@ -132,8 +137,8 @@ test.describe('Workshop Settings — Q&A in Dashboard Access (real UI, anti-circ
       allowlike: true,
     });
     // [ASSERT] the save touched only its own field: the seeded grant is still there.
-    expect((await workshopDashboardAccess(wsIds.W_DASH))[wsProfileIds.limited], 'WSQ-01: an unrelated grant survives')
-      .toEqual(wsLimitedGrants);
+    expect((await workshopDashboardAccess(wsIds.W_DASH))[wsProfileIds.limited], 'WSQ-01: an unrelated grant survives (its open Export tick dropped)')
+      .toEqual(['qanda']);
   });
 
   // ===========================================================================================
@@ -183,8 +188,8 @@ test.describe('Workshop Settings — Q&A in Dashboard Access (real UI, anti-circ
       samequestion: false,
       allowlike: true,
     });
-    expect((await workshopDashboardAccess(wsIds.W_DASH))[wsProfileIds.limited], 'WSQ-02: an unrelated grant survives')
-      .toEqual(wsLimitedGrants);
+    expect((await workshopDashboardAccess(wsIds.W_DASH))[wsProfileIds.limited], 'WSQ-02: an unrelated grant survives (its open Export tick dropped)')
+      .toEqual(['qanda']);
   });
 
   // ===========================================================================================

@@ -3,20 +3,28 @@
 //
 // Recon: starlabs-angular specs/journals/2026-09-23-workshop-dashboard-access.md.
 //
-// THE RULE UNDER TEST (starlabs-angular src/app/New-Workshop/workshop-access/workshop-access.model.ts):
-// nothing is open by default and there is no hard-coded bypass. A profileid can do something only if
-//   · "static meta data"/"Workshop Admin".workshopdashboardadmin names it (everything EXCEPT Clear, every
-//     workshop), or
-//   · workshopsettings/{workshop id}.dashboardaccess[profileid] ticks that action for that workshop.
-// Clear (2026-11-12) comes ONLY from "Workshop Admin".clearworkshop (every dashboard the person can
-// already open) or that workshop's own Clear tick — never from full dashboard access. Those cases live in
-// workshop-dashboard-clear-access.spec.ts, gated on the hook that lands with that rule, so this file
-// asserts nothing about Clear for a full-access person and passes on app branches either side of it.
+// THE RULE UNDER TEST (starlabs-angular src/app/New-Workshop/workshop-access/workshop-access.model.ts,
+// operator 2026-12-02 — specs/plans/2026-12-02-dashboard-access-open-reads.md):
+//   · who may open a dashboard at all is the route config's call (authGuard); past it nobody is locked out.
+//   · OPEN to everyone who opens a dashboard: Export, Participant progress (the list and a person's data),
+//     All Assignments, All Forms, All VideoAsk — no list, no tick.
+//   · TICKED per workshop (workshopsettings/{workshop id}.dashboardaccess[profileid]), or everything on the
+//     full list ("static meta data"/"Workshop Admin".workshopdashboardadmin): Send communication, Q & A,
+//     Diagnose, Enroll, Move to next step (the progress table's Move next column), Extend.
+//   · a stored tick for an open action (the seed still stores 'export' for limited) is ignored, and the
+//     editor's save drops it.
+// Clear comes ONLY from "Workshop Admin".clearworkshop (kept by hand) — never from full dashboard access, and it is
+// not a tick (operator 2026-12-02; workshop-dashboard-clear-access.spec.ts).
 // Editing workshops and the new users screen have their own lists in the same shared document.
+// Partial dashboard access (2026-12-01) was replaced by the open actions and no longer exists.
+//
+// Gating: `ws-access-open-note` (workshop-settingsv2.component.html) lands with the 2026-12-02 rules, so the
+// hub-ahead guard (scripts/readiness/landed-specs.cjs) skips this FILE on app branches that predate them.
 //
 // THE PIVOT (seed-workshops.js §6c): two admins with identical roles and identical route grants.
 //   · `admin`   — on all three shared lists → everything
-//   · `limited` — on NO shared list, and granted exactly ['qanda','export'] on W_DASH only
+//   · `limited` — on NO shared list, and granted exactly ['qanda','export'] on W_DASH only ('export' is a
+//     pre-2026-12-02 tick for what is now open to everyone — the app ignores it)
 // Because the two actors differ in nothing but those two documents, every difference this spec
 // observes is the access gate and not the route guard, a role, or a missing seed.
 //
@@ -34,10 +42,10 @@
 import { test, expect, Page } from '@playwright/test';
 import {
   showAllWorkshops,
-  wsIds, wsMetaNames, wsProfileIds, wsAccessKeys, wsLimitedGrants,
+  wsIds, wsMetaNames, wsProfileIds, wsLimitedGrants,
   installWshopStubs, loginAsWshopAdmin, loginAsWshopLimited, alignWorkshopMetadataNames,
   workshopAdminLists, workshopDashboardAccess, resetDashboardAccess, resetWorkshopAdminLists,
-  setWorkshopClearList,
+  setWorkshopClearList, setDashboardGrants,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 import { pollUntil } from '../queue/support/firestore-admin';
@@ -81,7 +89,15 @@ async function addAccessPerson(page: Page, name: string): Promise<void> {
 
 const rowFor = (page: Page, name: string) => page.getByTestId('ws-access-row').filter({ hasText: name });
 
-test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circular)', () => {
+/** The five actions open to everyone, and the seven that are ticked — by their on-screen labels. */
+const OPEN_LABELS = ['Export', 'Participant progress', 'All Assignments', 'All Forms', 'All VideoAsk'];
+const TICK_LABELS = ['Send communication', 'Q & A', 'Diagnose', 'Enroll', 'Move to next step', 'Extend workshop access'];
+/** Never a tick: the open five, and Clear (the Clear list only, kept by hand). */
+const NOT_TICK_LABELS = [...OPEN_LABELS, 'Clear'];
+/** The seed's ['qanda','export'] as the app reads it: the open 'export' tick is ignored. */
+const LIMITED_EFFECTIVE = ['qanda'];
+
+test.describe('Workshop Dashboard Access — open reading, ticked actions (real UI, anti-circular)', () => {
   let guard: ConsoleGuard;
   test.beforeEach(async ({ page }) => {
     guard = attachConsoleGuard(page);
@@ -135,29 +151,28 @@ test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circ
   });
 
   // ===========================================================================================
-  // WDA-02 — the three archive sections and Participant Data are separate grants, all withheld
+  // WDA-02 — reading and export are open: the archive sections, Participant Data and every export, with
+  // no tick for any of them; the Move next column is NOT (it needs its own tick — WDA-16)
   // ===========================================================================================
-  test('WDA-02 the archive sections and participant progress are withheld from limited', async ({ page }) => {
+  test('WDA-02 limited reads every section and exports, but gets no Move next column', async ({ page }) => {
     await loginAsWshopLimited(page);
     await openDashboard(page, wsIds.W_DASH);
     await expect(page.getByTestId('wd-open-qadialog-2')).toBeVisible({ timeout: 45_000 });
 
-    // [ASSERT] All Assignments / All Forms / All VideoAsk are three distinct permissions, none granted.
+    // [ASSERT] All Assignments / All Forms / All VideoAsk render although limited has no tick for them.
     for (const title of ['All Assignments', 'All Forms', 'All VideoAsk']) {
-      await expect(page.locator('h2.arc-title', { hasText: title }), `WDA-02: "${title}" is not granted`).toHaveCount(0);
+      await expect(page.locator('h2.arc-title', { hasText: title }), `WDA-02: "${title}" is open`).toBeVisible({ timeout: 30_000 });
     }
-    // [ASSERT] no participant-progress grant → no Participant Data panel, and the row actions are gone.
-    await expect(page.locator('#participantDataCard'), 'WDA-02: Participant Data is not granted').toHaveCount(0);
-    await expect(page.getByTestId('wd-move-participant-to-next-37'), 'WDA-02: Move next is not granted').toHaveCount(0);
-    // The Review button shared this grant, but the Assignment column was PARKED on 2026-10-01 — it is
-    // absent for everyone now, so asserting count 0 here would pass without testing the grant. Move next
-    // above carries the proof; WS-42 owns the column's absence. Restore if the column comes back:
-    //   await expect(page.getByTestId('wd-review-assignment-38'), 'WDA-02: Review is not granted').toHaveCount(0);
-
-    // [ASSERT] the export grant IS honoured on the same table — proof the table rendered and that the
-    // absences above are per-action, not a blanket failure to draw the page.
-    await expect(page.getByTestId('wd-export-participants-to-csv-35'), 'WDA-02: the granted export renders')
-      .toBeVisible({ timeout: 30_000 });
+    // [ASSERT] Participant Data and its index links are there too (was WDR-04's negative before 2026-12-02).
+    await expect(page.locator('#participantDataCard'), 'WDA-02: Participant Data is open').toBeVisible();
+    await expect(page.getByTestId('wdash-nav-pdata'), 'WDA-02: the Participant data link').toBeVisible();
+    await expect(page.getByTestId('wdash-nav-submissions'), 'WDA-02: the Submissions link').toBeVisible();
+    // [ASSERT] every export: the table's, and All Assignments' (was WAX-02's two-rights rule).
+    await expect(page.getByTestId('wd-export-participants-to-csv-35'), 'WDA-02: the table export').toBeVisible();
+    await expect(page.getByTestId('wdash-export-assignments'), 'WDA-02: the All Assignments export').toBeVisible();
+    // [ASSERT] the NEGATIVE on the same table: moving someone on changes their data, so it is not open.
+    await expect(page.getByTestId('wd-move-participant-to-next-37'), 'WDA-02: no Move next without its tick').toHaveCount(0);
+    // The Review button (parked 2026-10-01, absent for everyone) follows the same Move next right.
   });
 
   // ===========================================================================================
@@ -182,20 +197,29 @@ test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circ
     await expect(page.getByTestId('wd-send-email-to-selected-paricipant-58'), 'WDA-03: email is not granted').toHaveCount(0);
     await expect(page.getByTestId('wd-send-watti-59'), 'WDA-03: WhatsApp is not granted').toHaveCount(0);
     await expect(page.getByTestId('wd-send-notificationin-breakthrough-60'), 'WDA-03: notification is not granted').toHaveCount(0);
+    // [ASSERT] a person's name opens their menu for everyone now — participant progress is open (was WDP-04).
+    await expect(page.getByTestId('wd-side-person-name').first(), 'WDA-03: the person menu is open to limited').toBeVisible();
   });
 
   // ===========================================================================================
-  // WDA-04 — no grants at all on a workshop closes that dashboard entirely
+  // WDA-04 — a workshop where the person has no tick at all still opens, with reading and export only;
+  // a tick on another workshop does not travel
   // ===========================================================================================
-  test('WDA-04 a workshop with no grants does not open for limited', async ({ page }) => {
+  test('WDA-04 a workshop with no ticks opens for limited with reading and export, and no ticked action', async ({ page }) => {
+    expect(Object.keys(await workshopDashboardAccess(wsIds.W_ACTIVE)), 'WDA-04 precondition: no ticks on W_ACTIVE').toHaveLength(0);
     await loginAsWshopLimited(page);
     await openDashboard(page, wsIds.W_ACTIVE);
 
-    // [ASSERT] the screen says so, and the dashboard body never renders.
-    await expect(page.getByTestId('wdash-no-access'), 'WDA-04: a person with no grants is told, not left blank')
-      .toBeVisible({ timeout: 45_000 });
-    await expect(page.locator('.dashboard-content'), 'WDA-04: the dashboard body must not render').toHaveCount(0);
-    await expect(page.getByTestId('wd-open-qadialog-2'), 'WDA-04: no action from another workshop leaks in').toHaveCount(0);
+    // [ASSERT] the dashboard body renders, labelled as limited, with the open export.
+    await expect(page.locator('.dashboard-content'), 'WDA-04: the dashboard opens').toBeVisible({ timeout: 45_000 });
+    await expect(page.getByTestId('wdash-access-notice'), 'WDA-04: labelled as limited').toHaveText(/Limited access/i, { timeout: 30_000 });
+    await expect(page.getByTestId('wd-export-participants-to-csv-35'), 'WDA-04: export is open').toBeVisible({ timeout: 30_000 });
+    // [ASSERT] no ticked action — Q & A is ticked on W_DASH only, and nothing else is ticked anywhere.
+    await expect(page.getByTestId('wd-open-qadialog-2'), 'WDA-04: the W_DASH Q & A tick does not travel').toHaveCount(0);
+    await expect(page.getByTestId('wdash-comm-open-btn'), 'WDA-04: no Communication').toHaveCount(0);
+    await expect(page.getByTestId('wd-open-diagnose-dialog-3'), 'WDA-04: no Diagnose').toHaveCount(0);
+    await expect(page.getByTestId('wd-manualenroll-5'), 'WDA-04: no Enroll').toHaveCount(0);
+    await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WDA-04: no Clear').toHaveCount(0);
   });
 
   // ===========================================================================================
@@ -293,6 +317,8 @@ test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circ
       await expect(page.locator('h2.arc-title', { hasText: title }), `WDA-09: "${title}" renders`).toBeVisible();
     }
     await expect(page.locator('#participantDataCard'), 'WDA-09: Participant Data renders').toBeVisible();
+    // [ASSERT] full access includes Move to next step: the column WDA-02 found missing is here.
+    await expect(page.getByTestId('wd-move-participant-to-next-37').first(), 'WDA-09: the Move next column').toBeVisible();
   });
 
   // ===========================================================================================
@@ -305,26 +331,31 @@ test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circ
     // [ASSERT] the one genuinely surprising thing about this section is said out loud.
     await expect(page.getByTestId('ws-access-global-note'), 'WDA-10: the shared lists are labelled as shared')
       .toContainText(/every workshop/i);
-    // [ASSERT] with people configured, the state line says access is restricted — not "open to everyone".
-    await expect(page.getByTestId('ws-access-state'), 'WDA-10: the state line reflects deny-by-default')
-      .toContainText(/Only the people picked/i);
-    // [ASSERT] the legend names all eleven actions, so the ticks are not bare labels.
+    // [ASSERT] the state line says what everyone gets, and names the five open actions.
+    await expect(page.getByTestId('ws-access-state'), 'WDA-10: the state line says reading and export are open')
+      .toContainText(/Everyone who opens the dashboard can read and export/i);
+    await expect(page.getByTestId('ws-access-open-note'), 'WDA-10: the five open actions, by name')
+      .toContainText(`${OPEN_LABELS.join(', ')} need no tick`);
+    // [ASSERT] the legend explains the ticked actions only — never an open one.
     const legend = page.getByTestId('ws-access-legend');
     await expect(legend, 'WDA-10: the legend is present').toBeVisible();
     await legend.click();
-    // Match the bold LABEL exactly: `hasText` is a substring match and several explanations
-    // mention another action by name ("…the participant progress list…"), so filtering the whole
-    // <li> by phrase resolves to more than one element.
-    for (const label of ['Send communication', 'Participant progress', 'Extend workshop access', 'All VideoAsk']) {
-      await expect(page.locator('.acc-legend li b').filter({ hasText: new RegExp(`^${label}$`) }),
-        `WDA-10: legend explains "${label}"`).toBeVisible();
-    }
-    // [ASSERT] the seeded person appears with exactly the seeded number of ticks — the editor reads the
-    // same document the dashboard does.
+    // Match the bold LABEL exactly: `hasText` is a substring match and several explanations mention another action.
+    const legendLabel = (label: string) => page.locator('.acc-legend li b').filter({ hasText: new RegExp(`^${label}$`) });
+    for (const label of TICK_LABELS) await expect(legendLabel(label), `WDA-10: legend explains "${label}"`).toBeVisible();
+    for (const label of NOT_TICK_LABELS) await expect(legendLabel(label), `WDA-10: no legend line for "${label}"`).toHaveCount(0);
+    // [ASSERT] the seeded person: the stored ['qanda','export'] shows as ONE tick — Export is not a tick any more —
+    // and the row offers no open action at all.
     const row = rowFor(page, LIMITED_NAME);
     await expect(row, 'WDA-10: the granted person is listed').toBeVisible({ timeout: 15_000 });
-    await expect(row.locator('.acc-tick.on'), `WDA-10: ${wsLimitedGrants.length} ticks, as stored`)
-      .toHaveCount(wsLimitedGrants.length);
+    await expect(row.locator('.acc-tick.on'), 'WDA-10: only Q & A is ticked').toHaveCount(LIMITED_EFFECTIVE.length);
+    await expect(row.locator('.acc-tick.on'), 'WDA-10: and it is Q & A').toContainText('Q & A');
+    for (const label of NOT_TICK_LABELS) {
+      await expect(row.getByTestId('ws-access-tick').filter({ hasText: new RegExp(`^\\s*${label}\\s*$`) }),
+        `WDA-10: no "${label}" tick`).toHaveCount(0);
+    }
+    await expect(row.getByTestId('ws-access-tick').filter({ hasText: 'Move to next step' }), 'WDA-10: Move to next step is a tick')
+      .toHaveCount(1);
   });
 
   // ===========================================================================================
@@ -343,8 +374,8 @@ test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circ
     await expect(row, 'WDA-11: the picked person gets a row').toBeVisible({ timeout: 15_000 });
 
     // Tick two actions by their on-screen labels — the test chooses them, the app stores them.
-    const CHOSEN = ['Diagnose', 'All Forms'];
-    const CHOSEN_KEYS = ['diagnose', 'allforms'];
+    const CHOSEN = ['Diagnose', 'Move to next step'];
+    const CHOSEN_KEYS = ['diagnose', 'movenext'];
     for (const label of CHOSEN) {
       await row.getByTestId('ws-access-tick').filter({ hasText: label }).first().click();
     }
@@ -361,9 +392,11 @@ test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circ
     );
     expect([...written].sort(), 'WDA-11: the app stored exactly the actions ticked').toEqual([...CHOSEN_KEYS].sort());
 
-    // [ASSERT] and the person who was already granted is untouched by someone else's save.
+    // [ASSERT] the person who was already granted keeps their tick — and the save drops their stored 'export',
+    // which is not a tick any more (the seed put ['qanda','export'] there).
     const grants = await workshopDashboardAccess(wsIds.W_DASH);
-    expect(grants[wsProfileIds.limited], 'WDA-11: an unrelated grant survives the save').toEqual(wsLimitedGrants);
+    expect(wsLimitedGrants, 'WDA-11 precondition: the seed stores an open action').toContain('export');
+    expect(grants[wsProfileIds.limited], 'WDA-11: Q & A survives, the stored Export tick is dropped').toEqual(LIMITED_EFFECTIVE);
 
     await resetDashboardAccess();
   });
@@ -481,6 +514,38 @@ test.describe('Workshop Dashboard Access — deny by default (real UI, anti-circ
     expect(after.clearWorkshop, 'WDA-14: the save keeps the Clear list as stored').toEqual([wsProfileIds.mover, wsProfileIds.p2]);
 
     await resetWorkshopAdminLists();
+  });
+});
+
+test.describe('Workshop Dashboard Access — Move to next step is its own tick', () => {
+  let guard: ConsoleGuard;
+  test.beforeEach(async ({ page }) => {
+    guard = attachConsoleGuard(page);
+    await installWshopStubs(page);
+    await alignWorkshopMetadataNames();
+  });
+  test.afterEach(async () => {
+    await resetDashboardAccess();
+    assertNoFatal(guard, 'dashboard access (move next): no fatal console errors / pageerrors');
+  });
+
+  // ===========================================================================================
+  // WDA-16 — the Move next column shows only for people ticked for it, on that workshop only
+  // ===========================================================================================
+  test('WDA-16 a Move to next step tick shows the Move next column on that workshop, and nowhere else', async ({ page }) => {
+    await setDashboardGrants({ [wsProfileIds.limited]: [...wsLimitedGrants, 'movenext'] });
+    await loginAsWshopLimited(page);
+    await openDashboard(page, wsIds.W_DASH);
+    await expect(page.getByTestId('wd-open-qadialog-2'), 'WDA-16: the dashboard rendered for limited').toBeVisible({ timeout: 45_000 });
+    await expect(page.getByTestId('wd-move-participant-to-next-37').first(), 'WDA-16: ticked → the Move next column')
+      .toBeVisible({ timeout: 30_000 });
+    // [ASSERT] the tick is that action only.
+    await expect(page.getByTestId('wd-manualenroll-5'), 'WDA-16: Move next gives no Enroll').toHaveCount(0);
+
+    // [ASSERT] W_ACTIVE carries no tick for limited: no column there, although the table renders.
+    await openDashboard(page, wsIds.W_ACTIVE);
+    await expect(page.getByTestId('wd-export-participants-to-csv-35'), 'WDA-16: W_ACTIVE table rendered').toBeVisible({ timeout: 45_000 });
+    await expect(page.getByTestId('wd-move-participant-to-next-37'), 'WDA-16: the tick does not travel').toHaveCount(0);
   });
 });
 

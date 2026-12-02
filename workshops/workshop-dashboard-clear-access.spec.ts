@@ -2,18 +2,18 @@
 //
 // Recon: starlabs-angular specs/journals/2026-11-12-clear-button-access.md.
 //
-// THE RULE UNDER TEST (starlabs-angular workshop-access.model.ts → WorkshopAccess.can('clear')):
-// Clear comes ONLY from
-//   · "static meta data"/"Workshop Admin".clearworkshop — on every dashboard the person can already open, or
-//   · workshopsettings/{workshop id}.dashboardaccess[profileid] containing 'clear' — that workshop only.
-// Full dashboard access (workshopdashboardadmin) does NOT bring Clear, and the Clear list does not open a
-// dashboard by itself.
+// THE RULE UNDER TEST (starlabs-angular workshop-access.model.ts → WorkshopAccess.can('clear'), operator 2026-12-02):
+// Clear comes ONLY from "static meta data"/"Workshop Admin".clearworkshop, kept by hand in that document — on every
+// dashboard (everyone the route config lets in can open every dashboard). Full dashboard access (workshopdashboardadmin)
+// does NOT bring Clear, and Clear is no longer a "This workshop" tick: a 'clear' stored in
+// workshopsettings/{workshop id}.dashboardaccess (allowed 2026-11-12 → 2026-12-01) gives nothing.
 // Also here: the editor's save REPLACES this workshop's grants map, so a person set to None (or removed)
 // loses their stored actions — Clear included — even while someone else still has a row.
 //
 // Hooks: `wd-*` / `wdash-*` (workshop-dashboard.component.html) and `ws-access-*`
-// (workshop-settingsv2.component.html). `ws-access-admins-help` landed with this rule, so the hub-ahead
-// guard (scripts/readiness/landed-specs.cjs) skips this whole file on app branches that predate it.
+// (workshop-settingsv2.component.html). WCA-05/06 follow the 2026-12-02 rules (every dashboard opens; a stored
+// open-action tick is dropped by a save), so this file also references `ws-access-open-note`, which landed with
+// them: the hub-ahead guard (scripts/readiness/landed-specs.cjs) skips this whole file on app branches before it.
 //
 // THE WORLD (seed-workshops.js §6c): admin and mover both have full dashboard access; only mover is on the
 // Clear list. limited is on no shared list and has ['qanda','export'] on W_DASH. Every precondition write
@@ -63,6 +63,9 @@ test.describe('Workshop dashboard — Clear access', () => {
     await openDashboardAccessSection(page);
     await expect(page.getByTestId('ws-access-admins-help'), 'WCA-01: the Full dashboard access help names the exception')
       .toContainText(/except Clear/i);
+    // [ASSERT] and the section says Clear is not given here at all (no tick — the list, kept by hand).
+    await expect(page.getByTestId('ws-access-open-note'), 'WCA-01: Clear is given separately')
+      .toContainText('Clear is given separately by an administrator, not here');
   });
 
   test('WCA-02 full dashboard access alone does not give Clear', async ({ page }) => {
@@ -72,7 +75,7 @@ test.describe('Workshop dashboard — Clear access', () => {
     // [REAL-UI] the positive half — the header rendered with full access — so the negative cannot pass on a blank screen.
     await expect(page.getByTestId('wd-manualenroll-5'), 'WCA-02: Enroll renders for full access').toBeVisible({ timeout: 45_000 });
     await expect(page.getByTestId('wd-open-diagnose-dialog-3'), 'WCA-02: Diagnose renders for full access').toBeVisible();
-    await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WCA-02: no Clear without the list or a tick').toHaveCount(0);
+    await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WCA-02: no Clear without the list').toHaveCount(0);
   });
 
   test('WCA-03 the Clear list gives a full-access person Clear, and taking them off takes it away', async ({ page }) => {
@@ -94,21 +97,27 @@ test.describe('Workshop dashboard — Clear access', () => {
     }
   });
 
-  test("WCA-04 this workshop's own Clear tick gives Clear, and nothing more", async ({ page }) => {
+  test("WCA-04 a Clear tick stored on this workshop gives nothing; the same person on the list gets Clear", async ({ page }) => {
     await setDashboardGrants({ [wsProfileIds.limited]: [...wsLimitedGrants, 'clear'] });
     try {
       await loginAsWshopLimited(page);
       await openDashboard(page, wsIds.W_DASH);
       await expect(page.getByTestId('wd-open-qadialog-2'), 'WCA-04: the dashboard rendered for limited')
         .toBeVisible({ timeout: 45_000 });
-      await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WCA-04: the Clear tick shows Clear').toBeVisible();
-      await expect(page.getByTestId('wd-open-diagnose-dialog-3'), 'WCA-04: still no ungranted action').toHaveCount(0);
+      await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WCA-04: the stored Clear tick gives no Clear').toHaveCount(0);
+
+      // [POSITIVE CONTROL] the same person, same stored tick, now on the list → Clear.
+      await setWorkshopClearList([wsProfileIds.mover, wsProfileIds.limited]);
+      await openDashboard(page, wsIds.W_DASH);
+      await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WCA-04: on the list → Clear').toBeVisible({ timeout: 45_000 });
+      await expect(page.getByTestId('wd-open-diagnose-dialog-3'), 'WCA-04: and still no ungranted action').toHaveCount(0);
     } finally {
       await resetDashboardAccess();
+      await resetWorkshopAdminLists();
     }
   });
 
-  test('WCA-05 the Clear list gives Clear where the person can get in, and opens no other dashboard', async ({ page }) => {
+  test('WCA-05 the Clear list gives Clear on every dashboard, also one where the person has no tick', async ({ page }) => {
     await setWorkshopClearList([wsProfileIds.mover, wsProfileIds.limited]);
     try {
       await loginAsWshopLimited(page);
@@ -119,11 +128,17 @@ test.describe('Workshop dashboard — Clear access', () => {
         .toBeVisible();
       await expect(page.getByTestId('wd-open-diagnose-dialog-3'), 'WCA-05: still no ungranted action').toHaveCount(0);
 
-      // [ASSERT] W_ACTIVE grants limited nothing: the list does not open it.
+      // [ASSERT] W_ACTIVE ticks nothing for limited, yet it opens (2026-12-02) and the list gives Clear there too.
       await openDashboard(page, wsIds.W_ACTIVE);
-      await expect(page.getByTestId('wdash-no-access'), 'WCA-05: the Clear list opens no dashboard by itself')
-        .toBeVisible({ timeout: 45_000 });
-      await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WCA-05: no Clear there').toHaveCount(0);
+      await expect(page.locator('.dashboard-content'), 'WCA-05: W_ACTIVE opens').toBeVisible({ timeout: 45_000 });
+      await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WCA-05: the list gives Clear on W_ACTIVE').toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId('wd-manualenroll-5'), 'WCA-05: and nothing else').toHaveCount(0);
+
+      // [ASSERT] the NEGATIVE: off the list again → no Clear on W_ACTIVE (the list, not the person, gave it).
+      await setWorkshopClearList([wsProfileIds.mover]);
+      await openDashboard(page, wsIds.W_ACTIVE);
+      await expect(page.getByTestId('wd-export-participants-to-csv-35'), 'WCA-05: W_ACTIVE rendered again').toBeVisible({ timeout: 45_000 });
+      await expect(page.getByTestId('wd-open-clear-dialog-4'), 'WCA-05: off the list → no Clear').toHaveCount(0);
     } finally {
       await resetWorkshopAdminLists();
     }
@@ -152,7 +167,8 @@ test.describe('Workshop dashboard — Clear access', () => {
       );
       const after = await workshopDashboardAccess(wsIds.W_DASH);
       expect(after[wsProfileIds.p2], 'WCA-06: p2 no longer holds Clear on this workshop').toBeUndefined();
-      expect(after[wsProfileIds.limited], 'WCA-06: the other person is untouched').toEqual(wsLimitedGrants);
+      // The other person keeps their tick; the save drops their stored 'export' — not a tick since 2026-12-02.
+      expect(after[wsProfileIds.limited], 'WCA-06: the other person keeps Q & A').toEqual(['qanda']);
     } finally {
       await resetDashboardAccess();
     }
