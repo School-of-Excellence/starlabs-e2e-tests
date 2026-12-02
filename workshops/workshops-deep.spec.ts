@@ -220,87 +220,11 @@ test.describe('Workshops deep — dashboard enroll + metrics (real UI, anti-circ
   test.afterEach(() => assertNoFatal(guard, 'workshops deep (dashboard): no fatal console errors / pageerrors'));
 
   // ------------------------------------------------------------------------------------------
-  // WS-08 — the ENROLL dialog creates EXACTLY one `workshop participant enrolled` doc and one
-  //         `participant workshop` doc for the chosen profile. App output (post-state counts) vs the
-  //         KNOWN before-counts. The enroll button is gated to the mover profileid (dashboard html:62).
+  // WS-08 moved (2026-12-01) to workshop-dashboard-enroll-filters.spec.ts (WEF-02): the Enroll dialog was rebuilt (a
+  // searchable list instead of a mat-select), and a case driving its new hooks here would make the hub-ahead guard
+  // skip this whole file on app branches without them. Same oracle there: +1 enrolled doc and +1 participant-workshop
+  // doc for the workshop, status 'enrolled'.
   // ------------------------------------------------------------------------------------------
-  test('WS-08 enrolling a participant writes one enrolled doc + one participant-workshop doc', async ({ page }) => {
-    await installWshopStubs(page);
-    // Precondition: p2 is NOT enrolled in the dashboard workshop (idempotent — delete any prior enroll).
-    await cleanEnrollmentForP2();
-    const dashRef = (db() as any).collection('workshopconfiguration').doc(wsIds.W_DASH);
-    const enrolledBefore = await countWhere('workshop participant enrolled', [['workshopref', '==', dashRef]]);
-    const pwBefore = await countWhere('participant workshop', [['workshopref', '==', dashRef]]);
-
-    // Log in as the MOVER (its profileid is the hardcoded id that renders the Enroll button).
-    await loginAsWshopMover(page);
-    await page.goto(`/workshop_dashboard/${wsIds.W_DASH}`, { waitUntil: 'domcontentloaded' });
-    await expect(page).toHaveURL(new RegExp(`workshop_dashboard/${wsIds.W_DASH}`), { timeout: 30_000 });
-
-    // [REAL-UI] open the Enroll dialog (manualenroll()).
-    const enrollBtn = page.getByRole('button', { name: /^Enroll$/i }).first();
-    await expect(enrollBtn, 'WS-08: the mover-gated Enroll button must render').toBeVisible({ timeout: 30_000 });
-    await enrollBtn.click();
-
-    // The dialog's mat-select lists every NOT-yet-enrolled profile (enroll.component.ts:66-71).
-    //
-    // OPTION LABELS ARE EMAILS, NOT NAMES: the template renders `mapProfile[profile]`
-    // (enroll.component.html:14), and that map comes from the profile service as profileid → EMAIL — the
-    // observed listbox was [admin+cont@…, admin+wshop@…, mover+wshop@…, participant0+cont@…,
-    // participant2+wshop@…]. This case previously looked for the display name "WS Charlie <run>", which
-    // the dialog never renders, so the option was never found. Key off p2's seeded email instead.
-    const select = page.getByRole('combobox', { name: /Select Participants/i });
-    await expect(select, 'WS-08: the participant select must render in the dialog').toBeVisible({ timeout: 20_000 });
-    await select.click({ force: true });
-    const p2Option = page.getByRole('option', { name: wsActors.participant2, exact: true });
-    await expect(p2Option, 'WS-08: the un-enrolled participant must be an option').toBeVisible({ timeout: 15_000 });
-    await p2Option.click();
-    // The select is `multiple`, so its panel stays open after the pick and the CDK lays a transparent
-    // BACKDROP over the dialog. Clicking the dialog title to dismiss it — the old approach — cannot work:
-    // that backdrop intercepts the pointer event, and the click retried until the 120s test timeout.
-    // Escape is the dismissal the overlay actually listens for; the CDK keyboard dispatcher routes it to
-    // the TOPMOST overlay, which is the select panel, so the MatDialog beneath stays open.
-    await page.keyboard.press('Escape');
-    // Wait for the SELECT PANEL specifically. Neither a bare getByRole('listbox') nor '.cdk-overlay-backdrop'
-    // can be asserted to 0 here: the MatDialog is itself an overlay, so it contributes its own backdrop and
-    // its own listbox. Both counts go 2 → 1, never to 0, and asserting 0 fails even though Escape worked.
-    // `.mat-mdc-select-panel` belongs only to the mat-select overlay, so it is the unambiguous signal.
-    await expect(page.locator('.mat-mdc-select-panel'),
-      'WS-08: the participant select panel must close before Enroll is clickable')
-      .toHaveCount(0, { timeout: 10_000 });
-
-    // [REAL-UI] click the dialog's Enroll (Enroll() setDoc's both the enrolled + participant-workshop docs).
-    await page.getByRole('button', { name: /^Enroll$/i }).last().click();
-
-    // [ASSERT] both collections grew by exactly 1 for THIS workshop. Counts are read from Firestore
-    // (the docs the APP wrote — they carry NO testrunid; we count by the natural workshopref key), and
-    // compared to the KNOWN before-counts. Never an assertion against a value the test wrote.
-    await pollUntil(
-      () => countWhere('workshop participant enrolled', [['workshopref', '==', dashRef]]),
-      (n) => n === enrolledBefore + 1,
-      { label: `WS-08: workshop participant enrolled count → ${enrolledBefore + 1}`, timeoutMs: 30_000 },
-    );
-    await pollUntil(
-      () => countWhere('participant workshop', [['workshopref', '==', dashRef]]),
-      (n) => n === pwBefore + 1,
-      { label: `WS-08: participant workshop count → ${pwBefore + 1}`, timeoutMs: 30_000 },
-    );
-    // Corroborate the app-written enrolled doc is for p2, in the status the dialog actually sets.
-    //
-    // STATUS IS 'enrolled', NOT 'enrollednotstarted': Enroll() writes a hardcoded `status:'enrolled'`
-    // (enroll.component.ts:100) — the string 'enrollednotstarted' appears nowhere in that component. The
-    // old expectation was simply wrong about the app. Note this is the status the DASHBOARD then counts
-    // under "Total Started" rather than "Not Started" (see WS-DASH-SPLIT below), so a manually enrolled
-    // participant is reported as started before they have started anything — flagged for the app owners,
-    // not pinned here, because nothing in the component claims otherwise.
-    const enr = await queryWhere('workshop participant enrolled', [['workshopref', '==', dashRef], ['profileid', '==', wsProfileIds.p2]]);
-    expect(enr.length, 'WS-08: exactly one enrolled doc for p2').toBe(1);
-    expect((enr[0] as any).status, "WS-08: the dialog enrolled p2 with status 'enrolled'").toBe('enrolled');
-
-    // Cleanup (re-runnable): delete the app-written docs by their natural key.
-    await cleanEnrollmentForP2();
-  });
-
   // ------------------------------------------------------------------------------------------
   // WS-DASH-SPLIT — the dashboard splits enrolled into Total Started (status 'enrolled') vs Not Started
   //         (status 'enrollednotstarted') vs Active (progress>0). KNOWN seed: p0 enrolled@50%, p1 not-
