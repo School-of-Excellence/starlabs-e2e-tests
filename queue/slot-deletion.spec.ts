@@ -174,10 +174,14 @@ async function openPlanner(page: Page): Promise<void> {
   await expect(page.getByRole('button', { name: '+ Add New Slot' }).first()).toBeVisible({ timeout: 60_000 });
 }
 
-/** The card's own date label, e.g. "09 Nov 2026" (`date:'dd MMM yyyy'` in the template). */
-function dayLabel(d: Date): string {
+/**
+ * The card's own date label, e.g. "9 Nov 2026" (`date:'d MMM y'` in the slot-card template since
+ * Dharshan's planner rework, pulled 2026-12-03; it was a zero-padded `dd MMM yyyy` on `.date-entry`).
+ * Matched as a whole word so "7 Dec 2026" cannot also match "17 Dec 2026".
+ */
+function dayLabel(d: Date): RegExp {
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return `${String(d.getDate()).padStart(2, '0')} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  return new RegExp(`(^|\\D)${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`);
 }
 
 /**
@@ -195,9 +199,9 @@ async function deleteSlotStartingOn(page: Page, start: Date): Promise<string[]> 
   const onDialog = async (dialog: any) => { said.push(`${dialog.type()}: ${dialog.message()}`); await dialog.accept(); };
   page.on('dialog', onDialog);
 
-  const card = page.locator('.date-entry').filter({ hasText: dayLabel(start) });
+  const card = page.locator('.slot-card').filter({ hasText: dayLabel(start) });
   await expect(card).toHaveCount(1, { timeout: 30_000 });
-  await card.locator('mat-icon.btn-delete').click();
+  await card.locator('mat-icon.slot-card__icon--delete').click();
   await page.waitForTimeout(3_000);
 
   page.off('dialog', onDialog);
