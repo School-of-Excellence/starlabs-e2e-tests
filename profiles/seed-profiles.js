@@ -67,6 +67,8 @@ const ID = {
   // step (offered in the Product filter); P_NOVA's only points at an appointmenttype (negative control);
   // PDS_EMPTY is a mapping saved with no deliverysequence (real shape — must not throw the walk).
   VA_TPL: `${TESTRUNID}_VA_TPL`,
+  VA_TPL_QIMG: `${TESTRUNID}_VA_TPL_QIMG`,   // PA-54: template whose question is an image
+  VA_TPL_QVID: `${TESTRUNID}_VA_TPL_QVID`,   // PA-54: template whose question is a video
   VA_WS: `${TESTRUNID}_VA_WS`,
   P_VA: `${TESTRUNID}_P_VA`,
   P_NOVA: `${TESTRUNID}_P_NOVA`,
@@ -424,6 +426,13 @@ async function seedProfiles() {
   const vaTplRef = db.collection('arenavideoask').doc(ID.VA_TPL);
   const vaWsRef = db.collection('workshopconfiguration').doc(ID.VA_WS);
   await vaTplRef.set({ docid: ID.VA_TPL, title: `TEST VA Template ${TESTRUNID}`, ...tag });
+  // PA-54 Video Ask Question column. VA_TPL has NO questionurl (rows on it must show "—", the negative control);
+  // QIMG = image question (a data: PNG, so nothing leaves the lane), QVID = video question (Publitio URL, stubbed
+  // by the case). Only PVA_NOVA and PVA_WS move onto them — no case reads a row's template, so no count shifts.
+  await db.collection('arenavideoask').doc(ID.VA_TPL_QIMG).set({ docid: ID.VA_TPL_QIMG, title: `TEST VA Image Q ${TESTRUNID}`,
+    questiontype: 'image', questionurl: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', ...tag });
+  await db.collection('arenavideoask').doc(ID.VA_TPL_QVID).set({ docid: ID.VA_TPL_QVID, title: `TEST VA Video Q ${TESTRUNID}`,
+    questiontype: 'video', questionurl: `https://media.publit.io/file/VideoAsk/E2EQ${TESTRUNID}.mp4`, ...tag });
   await vaWsRef.set({ docid: ID.VA_WS, detailpage: { title: `TEST VA Workshop ${TESTRUNID}` }, ...tag });
   await productRef(ID.P_VA).set({ id: ID.P_VA, docid: ID.P_VA, product: `TEST VA Product ${TESTRUNID}`, mode: 'Priority Mode', atcmodel: null, ...tag });
   await productRef(ID.P_NOVA).set({ id: ID.P_NOVA, docid: ID.P_NOVA, product: `TEST NoVA Product ${TESTRUNID}`, mode: 'Priority Mode', atcmodel: null, ...tag });
@@ -450,8 +459,8 @@ async function seedProfiles() {
   });
   await pva(ID.PVA_PROD, { productref: productRef(ID.P_VA) }, 1);
   await pva(ID.PVA_BOTH, { workshopref: vaWsRef, productref: productRef(ID.P_VA) }, 2);
-  await pva(ID.PVA_WS, { workshopref: vaWsRef }, 3);
-  await pva(ID.PVA_NOVA, { productref: productRef(ID.P_NOVA) }, 4);
+  await pva(ID.PVA_WS, { workshopref: vaWsRef, videoaskid: ID.VA_TPL_QVID }, 3);
+  await pva(ID.PVA_NOVA, { productref: productRef(ID.P_NOVA), videoaskid: ID.VA_TPL_QIMG }, 4);
   // Signed-URL migration (M-5, PA-51): fileurl is now a Storage PATH and screens play only hls.id.
   // No product/workshop refs, so the PA-48..PA-50 filter counts are unchanged.
   await pva(ID.PVA_HLS, {

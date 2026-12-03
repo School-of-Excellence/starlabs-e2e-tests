@@ -331,8 +331,11 @@ test.describe('QPA — queue appointment slots', () => {
   // ===============================================================================================
   // QPA-07 — a reserved slot is not offered twice
   // ===============================================================================================
-  test('QPA-07 an already-reserved slot drops out of the picker', async ({ page }) => {
+  test('QPA-07 an already-reserved slot stays listed but greyed and unpickable; Free only hides it', async ({ page }) => {
+    // App 2026-12-03 (Dharshan's planner rework): a reserved / booked slot is no longer dropped from the picker —
+    // it is shown greyed ("Already reserved in a queue"), cannot be ticked, and "Free only" hides it.
     const total = SPECIALISTS.length * 2 * HOURS.length;
+    const perSpecialist = 2 * HOURS.length;
 
     await openPlanner(page);
     await openAddSlot(page, APPT_STAGE);
@@ -341,12 +344,30 @@ test.describe('QPA — queue appointment slots', () => {
 
     await page.getByTestId('qp-appt-slot').nth(0).click();
     await page.getByTestId('qp-appt-reserve').click();
+    // Reserving now ends on a success dialog instead of a snackbar.
+    const success = page.getByTestId('qp-reserve-success');
+    await expect(success, 'QPA-07: the success dialog opens').toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('qp-reserve-success-count'), 'QPA-07: one slot reserved').toHaveText('1');
+    await expect(page.getByTestId('qp-reserve-success-range'), 'QPA-07: the dialog names the date range').not.toBeEmpty();
+    await expect(page.getByTestId('qp-reserve-success-segments'), 'QPA-07: one segment → no Segments row (shown only for >1)').toHaveCount(0);
+    await page.getByTestId('qp-reserve-success-done').click();
+    await expect(success).toHaveCount(0);
     await expect(page.getByTestId('qp-slot-typetag').filter({ hasText: 'Appointment' })).toHaveCount(1, { timeout: 30_000 });
 
-    // Reopen over the same range: the reserved window is gone for that specialist.
+    // Reopen over the same range: the reserved window is still listed, greyed and disabled, for that specialist only.
     await openAddSlot(page, APPT_STAGE);
     await loadAvailability(page);
-    await expect(page.getByTestId('qp-appt-slot')).toHaveCount(total - 1);
+    await expect(page.getByTestId('qp-appt-slot'), 'QPA-07: nothing is dropped').toHaveCount(total);
+    const taken = page.locator('[data-testid="qp-appt-slot"].appt-slot--taken');
+    await expect(taken, 'QPA-07: exactly the reserved slot is greyed').toHaveCount(1);
+    await expect(taken.getByTestId('qp-appt-slotcheck').locator('input'), 'QPA-07: and cannot be ticked').toBeDisabled();
+    await expect(page.getByTestId('qp-appt-groupcount').filter({ hasText: `${perSpecialist - 1} free of ${perSpecialist}` }),
+      'QPA-07: that specialist counts one fewer free').toHaveCount(1);
+    await expect(page.getByTestId('qp-appt-groupcount').filter({ hasText: `${perSpecialist} free of ${perSpecialist}` }),
+      'QPA-07: the other specialist is untouched').toHaveCount(SPECIALISTS.length - 1);
+
+    await page.getByTestId('qp-appt-freeonly').locator('input').check();
+    await expect(page.getByTestId('qp-appt-slot'), 'QPA-07: Free only hides the reserved slot').toHaveCount(total - 1);
 
     await closeDialog(page);
   });

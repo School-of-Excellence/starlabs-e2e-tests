@@ -135,7 +135,7 @@
         "src/app/video-player/**",
         "src/app/instance-status.service.ts",
         "src/app/web-studio-invitation/**",
-        "src/app/LiveKit-Cloud/**",
+        "src/app/LiveKit-Cloud/**", "src/app/build-info.ts",
         "src/app/openvidu-loading-game/**"
       ],
       "cfPaths": [

@@ -21,12 +21,15 @@
 // PA-52 (2026-11-24) — converted rows show only the video; unconverted rows show ONE status line + Retry (read-only).
 // PA-53 (2026-11-24) — a failed row: "Conversion failed", hlserror on hover, Retry; a Retry on a row whose
 // status changed meanwhile shows pva-retry-error and writes nothing.
+// PA-54 (2026-12-03) — Video Ask Question column: the template's question image (click to enlarge, Esc / click closes)
+// or video (placeholder until clicked); rows whose template has no questionurl show no question media.
 //
 // Hook prefix: pva (app-participant-videoask).
 import { test, expect, Page } from '@playwright/test';
 import { installProfileStubs, loginAsProfileAdmin, setVideoAskFields, getVideoAskDoc } from './support/profiles';
 const { TESTRUNID, ID } = require('./seed-profiles');
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
+import { getDoc, queryWhere } from '../queue/support/firestore-admin';
 
 let guard: ConsoleGuard;
 
@@ -225,5 +228,50 @@ test.describe('Profiles — participant videoask (real UI)', () => {
     expect((await getVideoAskDoc(docId))?.hlsstatus, 'PA-53: the app did NOT queue a retry').toBe('success');
 
     await setVideoAskFields(docId, { hlsstatus: 'failed', hlserror });   // leave the seed as found
+  });
+
+  // ===========================================================================================
+  // PA-54 — Video Ask Question column (app 2026-12-03): the question each row answered, from its template
+  // ===========================================================================================
+  // Seed: PVA_NOVA → image-question template, PVA_WS → video-question template, the other five rows → VA_TPL,
+  // which has no questionurl (negative control: they must show no question media). Expected counts are read
+  // back from the seeded rows + templates here, not assumed.
+  test('PA-54 Video Ask Question column: image enlarges and closes, video plays only on click, no question → none', async ({ page }) => {
+    await page.route('https://media.publit.io/**', (route) =>
+      route.fulfill({ status: 200, contentType: 'video/mp4', body: '' }));
+    const rows = (await queryWhere('participantvideoask', [['testrunid', '==', TESTRUNID]])) as any[];
+    const tpl = async (id: string) => (await getDoc('arenavideoask', id)) as any;
+    let imgRows = 0, vidRows = 0;
+    for (const r of rows) {
+      const t = await tpl(r.videoaskid);
+      if (t?.questionurl && t.questiontype === 'image') imgRows++;
+      if (t?.questionurl && t.questiontype === 'video') vidRows++;
+    }
+    expect([imgRows, vidRows, rows.length - imgRows - vidRows], 'PA-54 precondition: 1 image, 1 video, the rest without a question').toEqual([1, 1, rows.length - 2]);
+
+    await openScreen(page);
+    await showAllRows(page);
+    await expect(page.getByTestId('pva-question-image'), 'PA-54: one image question').toHaveCount(imgRows, { timeout: 30_000 });
+    await expect(page.getByTestId('pva-playquestion'), 'PA-54: one video question, as a placeholder').toHaveCount(vidRows);
+    await expect(page.getByTestId('pva-question-video'), 'PA-54: no question video loads until clicked').toHaveCount(0);
+
+    await page.getByTestId('pva-question-image').click();
+    const overlay = page.getByTestId('pva-question-overlay');
+    await expect(overlay, 'PA-54: clicking the image opens it large').toBeVisible();
+    await expect(overlay.locator('img'), 'PA-54: the overlay shows that template\'s image')
+      .toHaveAttribute('src', /^data:image\/png;base64,/);
+    await page.keyboard.press('Escape');
+    await expect(overlay, 'PA-54: Esc closes it').toHaveCount(0);
+    await page.getByTestId('pva-question-image').click();
+    await expect(overlay).toBeVisible();
+    await overlay.click();
+    await expect(overlay, 'PA-54: a click closes it').toHaveCount(0);
+
+    await page.getByTestId('pva-playquestion').click();
+    const qv = page.getByTestId('pva-question-video');
+    await expect(qv, 'PA-54: clicking the placeholder mounts the question video').toHaveCount(1);
+    await expect(qv.locator('source'), 'PA-54: it plays the template\'s questionurl')
+      .toHaveAttribute('src', `https://media.publit.io/file/VideoAsk/E2EQ${TESTRUNID}.mp4`);
+    await expect(page.getByTestId('pva-playvideo'), 'PA-54: the answer-video Play (PA-51) is untouched').toHaveCount(1);
   });
 });
