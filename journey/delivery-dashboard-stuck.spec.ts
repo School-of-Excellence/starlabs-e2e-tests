@@ -43,7 +43,7 @@
 // tables use the same header/row path; Stuck Cases is the one asserted.
 import { test, expect, Page } from '@playwright/test';
 import { installJourneyStubs, attachJourneyGuard, loginAsJourneyAdmin, ddcStuckWorld as W } from './support/journey';
-import { queryWhere } from '../queue/support/firestore-admin';
+import { queryWhere, getDoc, pollUntil } from '../queue/support/firestore-admin';
 import { assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 
 let guard: ConsoleGuard;
@@ -55,8 +55,8 @@ test.afterEach(() => assertNoFatal(guard, 'delivery dashboard stuck cases: no fa
 
 /** Open /delivery-dashboard → Participants → Stuck Cases; returns the Stuck Cases tab panel. Inactive
  *  panels keep their (identical) table in the DOM, so everything is scoped to this panel. */
-async function openStuckCases(page: Page) {
-  await loginAsJourneyAdmin(page);
+async function openStuckCases(page: Page, login = true) {
+  if (login) await loginAsJourneyAdmin(page);
   await page.goto('/delivery-dashboard', { waitUntil: 'domcontentloaded' });
   const host = page.locator('app-delivery-dashboard-clone');
   await expect(host, 'ddc must mount').toBeAttached({ timeout: 30_000 });
@@ -134,6 +134,46 @@ test.describe('Journey — Delivery dashboard Stuck Cases (priority in-delivery,
     }).toPass({ timeout: 90_000 });
     await expect(row.locator('.pm-date-text').filter({ hasText: W.subscription.start }), 'DDC-STK-02: SUBSCRIPTION START').toHaveCount(1);
     await expect(row.locator('.pm-date-text').filter({ hasText: W.subscription.end }), 'DDC-STK-02: SUBSCRIPTION END').toHaveCount(1);
+  });
+
+  // app (operator 2026-12-03): a note added on a Participants-tab row used to live only in memory ("Note Added
+  // Temporarily") and was gone on reload. It is now appended to participant metadata.generalnotes (arrayUnion),
+  // and every Participants-tab row reads it back from there.
+  // ORACLE: the participant metadata doc, read through the Admin handle. The test only types the note; the
+  // source / section / product tags and the write itself are the app's. NEGATIVE CONTROL: MID, a stuck row on
+  // the same table, must not gain the note.
+  test('DDC-NOTE-01 a note added on a Stuck row is saved to participant metadata and is still there after a reload', async ({ page }) => {
+    const NOTE = `DDC note ${W.RUN}`;
+    const notesOf = async (k: 'UNATT' | 'MID') =>
+      (((await getDoc('participant metadata', `${W.RUN}_pf_${k.toLowerCase()}`)) as any)?.['generalnotes'] || []) as any[];
+    expect((await notesOf('UNATT')).some((n) => n?.note === NOTE), 'precondition: UNATT carries no note yet').toBe(false);
+
+    const filterToRun = async (panel: any) => {
+      const rows = panel.locator('tr.pm-table-row');
+      await expect(async () => {
+        await page.getByTestId('ddc-inp-104').fill('');
+        await page.getByTestId('ddc-inp-104').fill(W.tag);
+        await expect(rows.filter({ hasText: W.names.UNATT })).toHaveCount(1, { timeout: 3_000 });
+      }, 'DDC-NOTE-01: the UNATT stuck row renders').toPass({ timeout: 90_000 });
+      return rows.filter({ hasText: W.names.UNATT });
+    };
+
+    let row = await filterToRun(await openStuckCases(page));
+    await row.getByTestId('ddc-div-117').click();
+    await page.getByTestId('jorm-txt-002').fill(NOTE);
+    await page.getByTestId('jorm-btn-003').click();
+    await expect(page.locator('mat-snack-bar-container').filter({ hasText: 'Note saved' }), 'DDC-NOTE-01: the save is confirmed, not "temporarily"').toBeVisible({ timeout: 30_000 });
+
+    const saved = await pollUntil(async () => (await notesOf('UNATT')).find((n) => n?.note === NOTE), (n) => !!n,
+      { timeoutMs: 20_000, label: 'note written to participant metadata' });
+    expect(saved?.source, 'DDC-NOTE-01: tagged with where it was written').toBe('Delivery Dashboard');
+    expect(saved?.section, 'DDC-NOTE-01: section derived from the stuck row').toBe('Stuck');
+    expect(saved?.product, 'DDC-NOTE-01: the row\'s product').toBe(W.product);
+    expect((await notesOf('MID')).some((n) => n?.note === NOTE), 'DDC-NOTE-01: MID must not gain the note').toBe(false);
+
+    // A fresh page load rebuilds the rows; the note must come back from Firestore.
+    row = await filterToRun(await openStuckCases(page, false));   // re-navigates: a fresh page load, still signed in
+    await expect(row.getByTestId('ddc-span-118'), 'DDC-NOTE-01: the note survives a reload').toContainText(NOTE.slice(0, 20));
   });
 });
 
@@ -376,5 +416,24 @@ test.describe('Journey — Delivery dashboard Stages (CTD D&I Appointment board,
     expect(page.getByTestId('ddc-why-status')).toBeTruthy();
     expect(page.getByTestId('ddc-why-section')).toBeTruthy();
     expect(page.getByTestId('ddc-why-panel')).toBeTruthy();
+  });
+
+  // app 4dc82fae (operator 2026-12-03): click a Stages card → that enrolment's Forms + VideoAsks, and a VideoAsk
+  // viewer (question next to the recorded answer). Driving it needs a stage card whose enrolment has loaded forms
+  // and `participantvideoask` rows (uploaded, recorded-not-uploaded, not yet converted) — deferred.
+  test.fixme('DDC-ADDR6 Participant Submissions dialog + VideoAsk viewer addressable (deferred — needs a forms + VideoAsk seed on a stage card)', async ({ page }) => {
+    await page.goto('/delivery-dashboard', { waitUntil: 'domcontentloaded' });
+    expect(page.getByTestId('ddc-stage-card')).toBeTruthy();
+    expect(page.getByTestId('ddc-stage-card-waiting')).toBeTruthy();
+    expect(page.getByTestId('ddc-stage-card-scheduled')).toBeTruthy();
+    expect(page.getByTestId('ddc-stage-card-onboarding')).toBeTruthy();
+    expect(page.getByTestId('ddc-subm-overlay')).toBeTruthy();
+    expect(page.getByTestId('ddc-subm-dialog')).toBeTruthy();
+    expect(page.getByTestId('ddc-subm-close')).toBeTruthy();
+    expect(page.getByTestId('ddc-subm-form-view')).toBeTruthy();
+    expect(page.getByTestId('ddc-subm-video-open')).toBeTruthy();
+    expect(page.getByTestId('ddc-va-overlay')).toBeTruthy();
+    expect(page.getByTestId('ddc-va-dialog')).toBeTruthy();
+    expect(page.getByTestId('ddc-va-close')).toBeTruthy();
   });
 });
