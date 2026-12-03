@@ -140,6 +140,10 @@ export class JoinRoomPage {
                 const osc = ac.createOscillator();
                 osc.connect(dst);
                 osc.start();
+                // A tone, not silence: since app 2026-11-27 (Ready check) Join stays disabled until the mic
+                // meter hears the person. Resume on the first click in case the context starts suspended.
+                try { ac.resume(); } catch { /* resumed below */ }
+                document.addEventListener('click', () => { try { ac.resume(); } catch { /* ignore */ } }, { capture: true });
                 dst.stream.getAudioTracks().forEach((t: MediaStreamTrack) => stream.addTrack(t));
               }
             } catch {
@@ -302,6 +306,13 @@ export class JoinRoomPage {
    * media server; do NOT assert connected-room state after this (recon studio.md SS-11 ⚠️).
    */
   async clickJoinCall(): Promise<void> {
+    // Ready check (app plan 2026-11-27-join-ready-check): Join needs camera + mic + speaker ticked. The fake
+    // stream covers camera and mic; the speaker tick is the person's own answer — play the test sound, say Yes.
+    const testSound = this.page.getByTestId('rck-test-sound-btn');
+    if (await testSound.count()) {
+      await testSound.click();
+      await this.page.getByTestId('rck-heard-yes-btn').click();
+    }
     await this.joinBtn.click();
   }
 }

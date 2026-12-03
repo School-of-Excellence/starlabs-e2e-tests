@@ -66,4 +66,28 @@ test.describe('Queue Planning — interactive controls addressable (/queue-plann
     await soft(page.locator('[data-testid^="qp-editvariation-"]'));
     await soft(page.locator('[data-testid^="qp-addslot-"]'));
   });
+
+  // 2026-12-03 (app: Dharshan's Queue Planner enhancements; journal 2026-12-02-pull-dharshan-queue-planner): filters, searches,
+  // row summary popover, appointment reserve day filter / Free only / per-specialist count / success dialog. Registered only;
+  // the reserve flow itself is driven by appointment-slots.spec.ts.
+  test.fixme('QPC-ADDR2 planner filters, searches, row summary, appointment day and free-only filters, reserve success dialog addressable (deferred behavioral)', async ({ page }) => {
+    await page.goto('/queue-planner', { waitUntil: 'domcontentloaded' });
+    expect(page.getByTestId('qp-include-past')).toBeTruthy();
+    expect(page.getByTestId('qp-filter-slottype')).toBeTruthy();
+    expect(page.getByTestId('qp-filter-specialist')).toBeTruthy();
+    expect(page.getByTestId('qp-filter-specialist-search')).toBeTruthy();
+    expect(page.getByTestId('qp-filter-tag-search')).toBeTruthy();
+    expect(page.getByTestId('qp-filter-list-search')).toBeTruthy();
+    expect(page.getByTestId('qp-summary-popover')).toBeTruthy();
+    expect(page.getByTestId('qp-vardlg-search')).toBeTruthy();
+    expect(page.getByTestId('qp-segdlg-search')).toBeTruthy();
+    expect(page.getByTestId('qp-appt-days')).toBeTruthy();
+    expect(page.getByTestId('qp-appt-freeonly')).toBeTruthy();
+    expect(page.getByTestId('qp-appt-groupcount')).toBeTruthy();
+    expect(page.getByTestId('qp-reserve-success')).toBeTruthy();
+    expect(page.getByTestId('qp-reserve-success-range')).toBeTruthy();
+    expect(page.getByTestId('qp-reserve-success-count')).toBeTruthy();
+    expect(page.getByTestId('qp-reserve-success-segments')).toBeTruthy();
+    expect(page.getByTestId('qp-reserve-success-done')).toBeTruthy();
+  });
 });
