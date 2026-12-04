@@ -193,6 +193,8 @@ const ROUTES = [
 const DEFAULT_SEEDED = ['user_data', 'profile_data', 'users_roles', 'dashboard', 'bigactivity', 'procedures',
   'procedure_recommend', 'atc model', 'products', 'participant metadata', 'queue generation', 'arena events',
   'big participants assignments', 'pick_for_mentoring',
+  // 2026-12-04: /scope-enhancement-atc-map videos column + queue ↔ event map (the spec writes these per case)
+  'participant videos', 'event collection',
   // phase 3 (prescribe templates)
   'eisroles', 'appointmenttype', 'AppointmentType-To-Roles', 'appointments', 'live assignment', 'queue stage log',
   // phase 6 (ATC forms)
@@ -980,6 +982,9 @@ async function teardownATC() {
   }
   const aw = await db.collection('classify').doc('adjustment_awareness').get();
   if (aw.exists && aw.data().testrunid === RUN) { await aw.ref.delete(); n++; }
+  // classify/sequeueeventmap: written by the SE map screen (no testrunid) — emulator only (G1), so drop it outright
+  const sem = db.collection('classify').doc('sequeueeventmap');
+  if ((await sem.get()).exists) { await sem.delete(); n++; }
   // firestore-atc (EMULATOR ONLY — G1 above): clear the ATC collections entirely, incl. app-written docs
   // (new versions, drafts, conflicts) that carry no testrunid.
   for (const col of ATC_COLLECTIONS) { await adb.recursiveDelete(adb.collection(col)); }
