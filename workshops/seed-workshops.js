@@ -162,6 +162,7 @@ const ROUTES = [
   { route: '/createworkshop', label: 'Legacy Eiflix Workshops' },              // GUARDED
   { route: '/bigeventmentor', label: 'B!G Event Mentor' },                      // GUARDED
   { route: '/eiflixoperationsdashboard', label: 'Eiflix Operations Dashboard' },// GUARDED
+  { route: '/eiflixkpidashboard', label: 'EiFlix KPIs' },                         // GUARDED (2026-12-07, EKD)
   { route: '/eiflixhomeconfig', label: 'Eiflix Home Config' },                  // unguarded
   { route: '/newusersprofile', label: 'New Users Profile' },                    // unguarded
   { route: '/eiflixdiscoverpage', label: 'Eiflix Discover Page' },              // unguarded
