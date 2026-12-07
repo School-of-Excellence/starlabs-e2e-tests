@@ -266,7 +266,8 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
 
   test('EKD-01 Today: every number card equals the oracle, split Website | Android | iPhone | TV', async ({ page }) => {
     await openKpis(page);
-    await expect(page.getByTestId('ekd-period-30d'), 'EKD-01: opens on Last 30 days').toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('ekd-period-7d'), 'EKD-01: opens on Last 7 days').toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('ekd-period-30d')).toHaveAttribute('aria-selected', 'false');
     await waitReady(page);
     await expect(page.getByTestId('ekd-updated')).toContainText('Updated');
     await page.getByTestId('ekd-period-today').click();
