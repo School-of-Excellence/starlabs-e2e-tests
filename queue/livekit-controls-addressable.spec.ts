@@ -123,6 +123,10 @@ test.describe('LiveKit — interactive controls addressable + mount smoke', () =
     expect(page.getByTestId('rck-row-network')).toBeTruthy();
     expect(page.getByTestId('rck-row-computer')).toBeTruthy();
     expect(page.getByTestId('rck-computer-help')).toBeTruthy();
+    expect(page.getByTestId('rck-join-mic-toggle')).toBeTruthy();
+    expect(page.getByTestId('rck-join-cam-toggle')).toBeTruthy();
+    expect(page.getByTestId('rck-join-cam-off')).toBeTruthy();
+    expect(page.getByTestId('rck-join-muted-note')).toBeTruthy();
   });
 
   test.fixme('CTB-ADDR1 UPD-ADDR1 call-tab-blocked and update-required dialogs addressable (deferred behavioral, needs a blocked pop-up or a newer published build)', async ({ page }) => {
