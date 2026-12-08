@@ -10,7 +10,42 @@
 //   WS-18 asserts an ads-typed widget does NOT appear in the comingsoon tab. With no ads doc seeded,
 //   that assertion passes trivially whether or not the partition runs. The seeded ads widget is the
 //   negative control that makes the filter falsifiable.
-import { test, expect } from '@playwright/test';
+//
+// ── 2026-12-08 — "Daily Question" in the Create / Assign EiFlix Home library (WS-78, WS-79) ──────────
+//   WS-78  The library's Widgets section offers Daily Question (fire icon, kind "Widget") after Coming Soon
+//          and Masterclass. Adding it appends a row at the END; dragged (CDK handle) to sit right after the Pick
+//          of the Week row (position 2) and saved, classify/eiflixwebapp.homeconfig[1] is EXACTLY
+//          {type,label,title:'Daily Question',subtitle:'',showto:'both',audiencetype:'',journey:[],tier:[],
+//          value:'dailyquestion'}, every other entry is unchanged and in order, and a reload shows it in the
+//          same place. NEGATIVE CONTROL: a widget already on the home (Coming Soon) cannot be added again.
+//   WS-79  A homeconfig that already stores a (customised) Daily Question at index 1 survives an unrelated edit
+//          (Coming Soon's subtitle + show-to) and save exactly as stored; nothing else moves, and the
+//          seriesref / adref DocumentReferences come back as references to the same paths (compared by .path).
+//          NEGATIVE CONTROL: the stored Daily Question cannot be added a second time (library item disabled, one
+//          dailyquestion entry after the save). POSITIVE pair: the edit itself is what the app wrote.
+//
+//   Recon (starlabs-angular, src/app/New-Workshop/upcomingworkshops/eiflixhomeconfig/eiflixhomeconfig.component):
+//     .ts:75-82   staticOptions gains { key:'dailyquestion', label:'Daily Question', type:'dailyquestion' }
+//     .ts:368,377 typeIcon → 'local_fire_department', typeLabel → 'Widget'
+//     .ts:328-338 addOption pushes makeItem(key, label) at the END and expands that row
+//     .ts:231,258 hydrate: key = entry.type for non-series entries (so a stored dailyquestion re-hydrates)
+//     .ts:475     dropGroup reorders whole rows; .ts:539-559 save writes {type,label,title,subtitle,showto,
+//                 audiencetype,journey,tier,value:type}; .ts:566 setDoc(classify/eiflixwebapp, merge)
+//     .html:25 library (eif2-add-option-1), :81-90 cdkDropList / cdkDrag rows, drag handle eif2-event-6,
+//     :133 expand chevron eif2-event-8, :165 show-to eif2-set-show-to-10, :75 Save eif2-button-4.
+//
+//   THE WORLD (emulator only; the live homeconfig is never touched): a run-tagged Pick of the Week series
+//   (eiflixhomeseries/<RUN>_hs_dq_potw, pickoftheweek:true) and classify/eiflixwebapp.homeconfig seeded in the
+//   app's own saved shape — [Pick of the Week series (journey audience, tags, seriesref), (Daily Question in
+//   WS-79 only), Coming Soon, Masterclass (tier audience), one-ad row (adref → the seeded HW_ADS ad)].
+//   Cleanup: resetEiflixHomeConfig() (the file's existing reset) + delete the series doc, in afterEach.
+//
+// Hooks — prefixes: upc (upcomingworkshops), cre (createupcomingworkshops), hom (homeseries),
+//   eif2 (eiflixhomeconfig). WS-78/79 reuse eif2-add-option-1, eif2-toggle-group-5, eif2-event-6, eif2-event-8,
+//   eif2-set-show-to-10, eif2-button-4. The Daily Question change added NO new hook, so the hub-ahead guard
+//   (scripts/readiness/landed-specs.cjs) does NOT gate this file: on an app branch without the option, WS-78/79
+//   fail rather than skip — land the app change before (or with) this spec.
+import { test, expect, Page, Locator } from '@playwright/test';
 import {
   wsAddIds, wsAddNames, installWshopStubs, loginAsWshopAdmin, resetHomeWidgetAds,
   wsUpcomingCostTitle, cleanUpcomingCostWidget,
@@ -19,12 +54,147 @@ import {
   wsAudienceNames, eiflixHomeConfig, resetEiflixHomeConfig,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
-import { getDoc, queryWhere, pollUntil } from '../queue/support/firestore-admin';
+import { db, getDoc, queryWhere, pollUntil } from '../queue/support/firestore-admin';
+
+const RUN = process.env.WSHOP_RUNID || 'wshop';
 
 /** Open the "Upcoming Workshops" tab — tab 1 is "Create / Assign EiFlix Home", not a table. */
 async function openComingSoonTab(page: import('@playwright/test').Page) {
   await page.getByRole('tab', { name: 'Upcoming Workshops' }).click();
   await expect(page.locator('table.upcoming-table').first()).toBeVisible({ timeout: 30_000 });
+}
+
+// ── Daily Question (WS-78 / WS-79) world + helpers ────────────────────────────────────────────────
+
+/** The run-tagged Pick of the Week series the Daily Question is placed after. */
+const DQ_POTW = { id: `${RUN}_hs_dq_potw`, title: `WS DQ Pick ${RUN}` };
+
+/** The exact entry the app must write for a Daily Question added from the library and saved unedited. */
+const DQ_SAVED_UNEDITED = {
+  type: 'dailyquestion', label: 'Daily Question', title: 'Daily Question', subtitle: '', showto: 'both',
+  audiencetype: '', journey: [], tier: [], value: 'dailyquestion',
+};
+
+/** What WS-79 types into Coming Soon's Subtitle — the seed stores '' there. */
+const DQ_UNRELATED_SUBTITLE = `WS-79 edited ${RUN}`;
+
+/**
+ * Admin-SDK values → plain data: a DocumentReference becomes { ref: <path> }, recursively, so a seeded entry and
+ * the one the app wrote back compare with toEqual while still proving the field is a REFERENCE (a string path
+ * would stay a string and fail the comparison).
+ */
+function plainRefs(v: any): any {
+  if (Array.isArray(v)) return v.map(plainRefs);
+  if (v && typeof v === 'object') {
+    if (typeof v.path === 'string' && typeof v.id === 'string' && 'firestore' in v) return { ref: v.path };
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plainRefs(x)]));
+  }
+  return v;
+}
+
+/**
+ * The seeded homeconfig, in exactly the shape the editor saves (save(), ts:539-559), so an untouched entry must
+ * round-trip unchanged. Index 0 is the Pick of the Week series row; the Daily Question sits at index 1 only when
+ * `withDailyQuestion` (WS-79).
+ */
+function dqHomeEntries(withDailyQuestion: boolean): any[] {
+  const fs = db() as any;
+  const potw = {
+    type: 'homeseries', label: DQ_POTW.title, title: 'Pick of the week', subtitle: 'Hand-picked', showto: 'both',
+    audiencetype: 'journey', journey: [wsAddIds.JRN_AUD], tier: [],
+    value: DQ_POTW.id, seriesref: fs.doc(`eiflixhomeseries/${DQ_POTW.id}`), enabletag: true, tags: ['New', 'Hot'],
+  };
+  const dailyQuestion = {
+    type: 'dailyquestion', label: 'Daily Question', title: 'Question of the day', subtitle: 'Keep your streak',
+    showto: 'exist', audiencetype: 'tier', journey: [], tier: [wsAddIds.TIER_AUD], value: 'dailyquestion',
+  };
+  const comingSoon = {
+    type: 'comingsoon', label: 'Coming Soon', title: 'Coming up', subtitle: '', showto: 'new',
+    audiencetype: '', journey: [], tier: [], value: 'comingsoon',
+  };
+  const masterclass = {
+    type: 'masterclass', label: 'Masterclass', title: 'Masterclass', subtitle: 'Live', showto: 'exist',
+    audiencetype: 'tier', journey: [], tier: [wsAddIds.TIER_AUD], value: 'masterclass',
+  };
+  const adRow = {
+    type: 'ads', label: 'Ads', ads: [{
+      value: wsAddIds.HW_ADS, label: wsAddNames.hwAds, adref: fs.doc(`eiflixhomewidgets/${wsAddIds.HW_ADS}`),
+      title: 'Ad slot', subtitle: '', showto: 'both', audiencetype: '', journey: [], tier: [],
+    }],
+  };
+  return withDailyQuestion
+    ? [potw, dailyQuestion, comingSoon, masterclass, adRow]
+    : [potw, comingSoon, masterclass, adRow];
+}
+
+/** PRECONDITION write (emulator only): the Pick of the Week series, the referenced ad, and the homeconfig. */
+async function seedDqWorld(withDailyQuestion: boolean): Promise<any[]> {
+  const fs = db() as any;
+  await resetHomeWidgetAds();   // the ad the one-ad row references, in its seeded shape (label = its title)
+  await fs.collection('eiflixhomeseries').doc(DQ_POTW.id).set({
+    docid: DQ_POTW.id, title: DQ_POTW.title, pickoftheweek: true, heading: 'Pick of the week',
+    homeseries: [{ title: 'Ep 1', footer: '', headtag: '', subtitle: '' }],
+    created: new Date(), testrunid: RUN, _testdata: true,
+  });
+  const entries = dqHomeEntries(withDailyQuestion);
+  await fs.collection('classify').doc('eiflixwebapp')
+    .set({ homeconfig: entries, testrunid: RUN, _testdata: true }, { merge: true });
+  return plainRefs(entries);
+}
+
+async function cleanDqWorld(): Promise<void> {
+  await resetEiflixHomeConfig();
+  await (db() as any).collection('eiflixhomeseries').doc(DQ_POTW.id).delete().catch(() => { });
+}
+
+/** The homeconfig array as the app left it, refs flattened to { ref: path }. */
+async function dqHomeconfigNow(): Promise<any[]> {
+  const d: any = await getDoc('classify', 'eiflixwebapp');
+  return plainRefs(Array.isArray(d?.homeconfig) ? d.homeconfig : []);
+}
+
+/** Open the Create / Assign EiFlix Home tab and wait for the hydrated rows. */
+async function openHomeLayout(page: Page, rowCount: number): Promise<void> {
+  await page.getByRole('tab', { name: 'Create / Assign EiFlix Home' }).click();
+  await expect(page.getByTestId('eif2-toggle-group-5'), 'the stored home rows hydrate')
+    .toHaveCount(rowCount, { timeout: 30_000 });
+}
+
+/** The row names top to bottom, as the layout list shows them. */
+async function homeRowNames(page: Page): Promise<string[]> {
+  return (await page.getByTestId('eif2-toggle-group-5').locator('.row-name').allTextContents()).map((s) => s.trim());
+}
+
+/** A box that has stopped moving (addOption scrolls the new row into view smoothly). */
+async function settledBox(loc: Locator, label: string): Promise<{ x: number; y: number; width: number; height: number }> {
+  let last = '';
+  await expect.poll(async () => {
+    const b = await loc.boundingBox();
+    const k = b ? `${Math.round(b.x)},${Math.round(b.y)},${Math.round(b.width)},${Math.round(b.height)}` : 'none';
+    const settled = k !== 'none' && k === last;
+    last = k;
+    return settled;
+  }, { message: `${label}: position settles`, timeout: 10_000, intervals: [150] }).toBe(true);
+  return (await loc.boundingBox())!;
+}
+
+/**
+ * CDK drag by the row's handle: press, pass the 5px drag-start threshold, then travel in small steps to the
+ * middle of the target row's slot (each sibling the pointer enters swaps with the dragged row), then release.
+ */
+async function dragByHandle(page: Page, handle: Locator, targetRow: Locator, label: string): Promise<void> {
+  await targetRow.scrollIntoViewIfNeeded();
+  const from = await settledBox(handle, `${label}: drag handle`);
+  const to = await settledBox(targetRow, `${label}: target row`);
+  const x = from.x + from.width / 2;
+  const y0 = from.y + from.height / 2;
+  const y1 = to.y + to.height / 2;
+  await page.mouse.move(x, y0);
+  await page.mouse.down();
+  await page.mouse.move(x, y0 - 8, { steps: 4 });
+  await page.mouse.move(x, y1, { steps: 30 });
+  await page.mouse.move(x, y1 - 2, { steps: 2 });
+  await page.mouse.up();
 }
 
 test.describe('Workshops — eiflix home config (real UI, anti-circular)', () => {
@@ -426,5 +596,170 @@ test.describe('Workshops — eiflix home config (real UI, anti-circular)', () =>
       .toEqual([`https://eiflix.com/eiflix/play/${wsHomeSeriesLink.id}/${wsAddIds.EP_HS}`]);
 
     await cleanHomeSeriesLinkDoc();
+  });
+
+  // ===========================================================================================
+  // WS-78 / WS-79 — the "Daily Question" widget on Create / Assign EiFlix Home (2026-12-08)
+  // ===========================================================================================
+  // The EiFlix web shows the daily question beside the pick card when its row comes right after the Pick of
+  // the Week row, so position matters as much as the entry: WS-78 pins both, and the reload proves the editor
+  // reads back what it wrote. WS-79 is the survival side: a stored (customised) Daily Question, and the
+  // DocumentReference fields of its neighbours, must come through an unrelated save untouched.
+  test.describe('Daily Question', () => {
+    test.afterEach(async () => {
+      await cleanDqWorld();
+    });
+
+    test('WS-78 Daily Question is offered, appends last, drags to sit after the Pick of the Week row, and saves exactly', async ({ page }) => {
+      const seeded = await seedDqWorld(false);
+      // [PRECONDITION] nothing stored is a Daily Question — whatever lands there below, the app wrote.
+      const before = await dqHomeconfigNow();
+      expect(before.some((e: any) => e?.type === 'dailyquestion' || e?.value === 'dailyquestion'),
+        'WS-78 precondition: no Daily Question is stored yet').toBe(false);
+      expect(before, 'WS-78 precondition: the seeded layout is in place').toEqual(seeded);
+
+      await loginAsWshopAdmin(page);
+      await page.goto('/eiflixhomeconfig', { waitUntil: 'domcontentloaded' });
+      await openHomeLayout(page, 4);
+      await expect.poll(() => homeRowNames(page), { message: 'WS-78: the stored layout hydrates in order' })
+        .toEqual([DQ_POTW.title, 'Coming Soon', 'Masterclass', 'Ad row']);
+
+      // [REAL-UI] the library: Daily Question is the third widget, with its own icon chip.
+      await expect(page.getByTestId('eif2-add-option-1').locator('.lib-label'),
+        'WS-78: the Widgets section offers Coming Soon, Masterclass and Daily Question')
+        .toHaveText(['Coming Soon', 'Masterclass', 'Daily Question']);
+      const dqLib = page.getByTestId('eif2-add-option-1').filter({ hasText: 'Daily Question' });
+      await expect(dqLib.locator('.type-ico'), 'WS-78: the library item carries the daily-question chip')
+        .toHaveClass(/(^|\s)type-dailyquestion(\s|$)/);
+      await expect(dqLib.locator('.type-ico mat-icon'), 'WS-78: with the fire icon').toHaveText('local_fire_department');
+      await expect(dqLib, 'WS-78: not on the home yet, so it can be added').toBeEnabled();
+      // [NEGATIVE] the pair: a widget the home already has is checked off and cannot be added again.
+      await expect(page.getByTestId('eif2-add-option-1').filter({ hasText: 'Coming Soon' }),
+        'WS-78: [NEGATIVE CONTROL] Coming Soon is already on the home, so it is disabled').toBeDisabled();
+
+      // ── Add: the row is appended at the END ──
+      await dqLib.click();
+      await expect(page.getByTestId('eif2-toggle-group-5'), 'WS-78: one row was added').toHaveCount(5);
+      await expect.poll(() => homeRowNames(page), { message: 'WS-78: Daily Question is appended as the last row' })
+        .toEqual([DQ_POTW.title, 'Coming Soon', 'Masterclass', 'Ad row', 'Daily Question']);
+      const dqHead = page.getByTestId('eif2-toggle-group-5').filter({ hasText: 'Daily Question' });
+      await expect(dqHead.locator('.row-index'), 'WS-78: numbered 5 of 5').toHaveText('5');
+      await expect(dqHead.locator('.row-sub'), 'WS-78: its kind reads "Widget"').toHaveText('Widget');
+      await expect(dqHead.locator('.type-ico mat-icon'), 'WS-78: the row shows the fire icon').toHaveText('local_fire_department');
+      await expect(dqLib, 'WS-78: once on the home, the library item is checked off').toBeDisabled();
+      await expect(dqLib.locator('.lib-add'), 'WS-78: with a check mark').toHaveText('check');
+      // addOption opens the new row's editor with the label as its title (ts:330,338).
+      await expect(dqHead.getByTestId('eif2-event-8'), 'WS-78: the new row opens for editing')
+        .toHaveAttribute('aria-expanded', 'true');
+      await expect(page.locator('.row-body input[formcontrolname="title"]'), 'WS-78: titled "Daily Question"')
+        .toHaveValue('Daily Question');
+
+      // Collapse it so every row is one header high for the drag.
+      await dqHead.getByTestId('eif2-event-8').click();
+      await expect(dqHead.getByTestId('eif2-event-8'), 'WS-78: the row collapses').toHaveAttribute('aria-expanded', 'false');
+      await expect(page.locator('.row-body'), 'WS-78: no editor is open').toHaveCount(0);
+
+      // ── Drag it to position 2, right after the Pick of the Week row ──
+      await dragByHandle(
+        page,
+        dqHead.getByTestId('eif2-event-6'),
+        page.getByTestId('eif2-toggle-group-5').filter({ hasText: 'Coming Soon' }),
+        'WS-78',
+      );
+      await expect.poll(() => homeRowNames(page), { message: 'WS-78: the drag put Daily Question right after the Pick of the Week row' })
+        .toEqual([DQ_POTW.title, 'Daily Question', 'Coming Soon', 'Masterclass', 'Ad row']);
+      await expect(dqHead.locator('.row-index'), 'WS-78: now numbered 2').toHaveText('2');
+
+      await page.getByTestId('eif2-button-4').click();
+      await expect(page.getByText('Home configuration saved.'), 'WS-78: the app confirms the save')
+        .toBeVisible({ timeout: 30_000 });
+
+      // [ASSERT] what the APP wrote, read back with the admin SDK.
+      const saved = await pollUntil(
+        dqHomeconfigNow,
+        (h: any[]) => h.length === 5 && h[1]?.type === 'dailyquestion',
+        { label: 'WS-78: the app saved the Daily Question at index 1', timeoutMs: 30_000 },
+      );
+      expect(saved[1], 'WS-78: the unedited Daily Question is saved exactly').toEqual(DQ_SAVED_UNEDITED);
+      expect(Object.keys(saved[1]).sort(), 'WS-78: and carries no other field')
+        .toEqual(Object.keys(DQ_SAVED_UNEDITED).sort());
+      expect(saved.filter((e: any) => e?.type === 'dailyquestion'), 'WS-78: exactly one Daily Question').toHaveLength(1);
+      // It sits right after the Pick of the Week row: index 0 is the series the seed flagged pickoftheweek.
+      expect(saved[0].type, 'WS-78: index 0 is a home series row').toBe('homeseries');
+      expect(saved[0].seriesref, 'WS-78: …referencing the Pick of the Week series (a reference, by path)')
+        .toEqual({ ref: `eiflixhomeseries/${DQ_POTW.id}` });
+      const potw: any = await getDoc('eiflixhomeseries', DQ_POTW.id);
+      expect(potw?.pickoftheweek, 'WS-78: that series is the Pick of the Week').toBe(true);
+      // Every other entry survives the reorder unchanged and in order (refs compared by path).
+      expect([saved[0], saved[2], saved[3], saved[4]], 'WS-78: the other rows are unchanged and in order')
+        .toEqual(seeded);
+      expect(saved[4].ads[0].adref, 'WS-78: the ad keeps its reference').toEqual({ ref: `eiflixhomewidgets/${wsAddIds.HW_ADS}` });
+
+      // ── Reload: the editor reads it back in the same place ──
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await openHomeLayout(page, 5);
+      await expect.poll(() => homeRowNames(page), { message: 'WS-78: after a reload, Daily Question is still row 2' })
+        .toEqual([DQ_POTW.title, 'Daily Question', 'Coming Soon', 'Masterclass', 'Ad row']);
+      await expect(page.getByTestId('eif2-toggle-group-5').filter({ hasText: 'Daily Question' }).locator('.row-index'),
+        'WS-78: numbered 2 after the reload').toHaveText('2');
+      await expect(page.getByTestId('eif2-add-option-1').filter({ hasText: 'Daily Question' }),
+        'WS-78: and the library still knows it is on the home').toBeDisabled();
+    });
+
+    test('WS-79 a stored Daily Question survives an unrelated edit and save, and nothing else changes', async ({ page }) => {
+      const seeded = await seedDqWorld(true);
+      expect(seeded[1].type, 'WS-79 precondition: index 1 is the stored Daily Question').toBe('dailyquestion');
+
+      await loginAsWshopAdmin(page);
+      await page.goto('/eiflixhomeconfig', { waitUntil: 'domcontentloaded' });
+      await openHomeLayout(page, 5);
+      await expect.poll(() => homeRowNames(page), { message: 'WS-79: the stored Daily Question hydrates at row 2' })
+        .toEqual([DQ_POTW.title, 'Daily Question', 'Coming Soon', 'Masterclass', 'Ad row']);
+      const dqHead = page.getByTestId('eif2-toggle-group-5').filter({ hasText: 'Daily Question' });
+      await expect(dqHead.locator('.row-sub'), 'WS-79: as a Widget with its stored title')
+        .toHaveText(/Widget[\s\S]*Question of the day/);
+      await expect(dqHead.locator('.chip-soft'), 'WS-79: and its stored show-to').toHaveText('Exist');
+      // [NEGATIVE] it is already on the home, so the library will not add a second one.
+      await expect(page.getByTestId('eif2-add-option-1').filter({ hasText: 'Daily Question' }),
+        'WS-79: [NEGATIVE CONTROL] a stored Daily Question cannot be added again').toBeDisabled();
+
+      // ── The unrelated edit: Coming Soon's subtitle and show-to ──
+      const csHead = page.getByTestId('eif2-toggle-group-5').filter({ hasText: 'Coming Soon' });
+      await csHead.getByTestId('eif2-event-8').click();
+      await expect(csHead.getByTestId('eif2-event-8'), 'WS-79: Coming Soon opens for editing')
+        .toHaveAttribute('aria-expanded', 'true');
+      const editor = page.locator('.row-body');
+      await expect(editor, 'WS-79: one editor is open').toHaveCount(1);
+      await editor.locator('input[formcontrolname="subtitle"]').fill(DQ_UNRELATED_SUBTITLE);
+      const both = editor.getByTestId('eif2-set-show-to-10').filter({ hasText: 'Both' });
+      await both.click();
+      await expect(both, 'WS-79: show-to switched to Both').toHaveAttribute('aria-pressed', 'true');
+
+      await page.getByTestId('eif2-button-4').click();
+      await expect(page.getByText('Home configuration saved.'), 'WS-79: the app confirms the save')
+        .toBeVisible({ timeout: 30_000 });
+
+      // [ASSERT] the POSITIVE half: the edit is what the app wrote (the seed stored '' and 'new').
+      const saved = await pollUntil(
+        dqHomeconfigNow,
+        (h: any[]) => h[2]?.subtitle === DQ_UNRELATED_SUBTITLE,
+        { label: 'WS-79: the app saved the Coming Soon edit', timeoutMs: 30_000 },
+      );
+      expect(saved[2], 'WS-79: Coming Soon carries the edit and nothing else changed in it')
+        .toEqual({ ...seeded[2], subtitle: DQ_UNRELATED_SUBTITLE, showto: 'both' });
+
+      // [ASSERT] the survival half: the Daily Question comes back exactly as stored, in the same place, once.
+      expect(saved, 'WS-79: still five rows').toHaveLength(5);
+      expect(saved[1], 'WS-79: the stored Daily Question survives exactly').toEqual(seeded[1]);
+      expect(saved.filter((e: any) => e?.type === 'dailyquestion'), 'WS-79: still exactly one Daily Question')
+        .toHaveLength(1);
+      // …and so does every other entry, references included (compared by path).
+      expect([saved[0], saved[3], saved[4]], 'WS-79: the other rows are unchanged')
+        .toEqual([seeded[0], seeded[3], seeded[4]]);
+      expect(saved[0].seriesref, 'WS-79: the Pick of the Week row keeps its series reference')
+        .toEqual({ ref: `eiflixhomeseries/${DQ_POTW.id}` });
+      expect(saved[4].ads[0].adref, 'WS-79: the ad keeps its reference')
+        .toEqual({ ref: `eiflixhomewidgets/${wsAddIds.HW_ADS}` });
+    });
   });
 });
