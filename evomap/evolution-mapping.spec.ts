@@ -108,7 +108,7 @@ test.describe('Evolution Mapping — admin catalogue (real UI, anti-circular)', 
     const titleInput = page.locator('input[placeholder="Enter a title"]');
     await expect(titleInput, 'EM-05: the live-mapping dialog title input must render').toBeVisible({ timeout: 20_000 });
     await titleInput.fill(`EVOM Published ${process.env.EVOM_RUNID || 'evom'}`);
-    await page.getByRole('button', { name: /^\s*Make Live\s*$/i }).click();
+    await page.getByTestId('lem-make-live-3').click(); // dialog button; the page FAB is aria-label "make live" too
 
     // [ASSERT] the app setDoc'd liveevolutionmapping/{pLive} with live:true and a videolist of exactly the
     // two selected urls — N==2 is the KNOWN seeded selection size, the app computed+wrote these fields.
