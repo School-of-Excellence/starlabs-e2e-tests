@@ -347,3 +347,20 @@ export async function stageLogsThrough(tokenId: string, movedthrough: string): P
   const snap = await db.collection('queue stage log').where('docid', '==', tokenId).get();
   return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r: any) => r.movedthrough === movedthrough);
 }
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const seWorld = require('./se-world');
+
+/** The EMN-SE world's ids/names (support/se-world.js — shared with seed-evomap.js). */
+export const seIds: Record<string, any> = seWorld.seIds(RUN);
+export const seVideoId = (backupId: string): string => seWorld.seVideoId(backupId);
+
+/**
+ * EMN-SE precondition: rewrite the Scope Enhancement world (5 unmapped backups, the 2 queues, the
+ * Live Event, B_ALREADY's existing video) and delete the se_ videos a previous run's click created.
+ * PRECONDITION only — the assertions are on the video + backup flags the APP writes on the real click.
+ */
+export async function resetSeWaiting(): Promise<void> {
+  const { db, T } = adminHandles();
+  await seWorld.writeSeWorld(db, T, RUN);
+}

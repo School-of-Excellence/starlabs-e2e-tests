@@ -25,6 +25,7 @@
 // initAdminAuto is the SHARED emulator-aware admin init (lib/seed-common): emulator-pinned when
 // FIRESTORE_EMULATOR_HOST is set, else the cloud allowlist-guarded seed.initAdmin(). One copy for all seeders.
 const { seed, seedDashboardRoutes, TAG, initAdminAuto } = require('../lib/seed-common');
+const { writeSeWorld, deleteSeVideos } = require('./support/se-world');
 
 const TESTRUNID = process.env.EVOM_RUNID || 'evom';
 
@@ -309,9 +310,13 @@ async function seedEvomap() {
     createdon: now(), logdate: now(), updatedAt: now(), ...tag,
   });
 
+  // 8) Scope Enhancement recordings waiting for a Live Event (EMN-SE-01..03). World + negative
+  //    controls documented in support/se-world.js (shared with the spec's resetSeWaiting).
+  await writeSeWorld(db, T, TESTRUNID);
+
   return {
     TESTRUNID, ID, PF, EMAIL, URL, TITLE, EVO_STAGE, NEXT_STAGE, VARIATION_STAGES,
-    counts: { evolutionmappingvideo: 10, liveevolutionmapping: 3, participantVideos: 5, participantMetadata: 6, queueToken: 1 },
+    counts: { evolutionmappingvideo: 10, liveevolutionmapping: 3, participantVideos: 6, zoomBackups: 5, participantMetadata: 6, queueToken: 1 },
   };
 }
 
@@ -319,6 +324,8 @@ async function seedEvomap() {
 const SEEDED = [
   'evolutionmappingvideo', 'liveevolutionmapping', 'participant videos', 'participant metadata',
   'queue generation', 'queue variation', 'queue_token', 'queue stage log',
+  // EMN-SE world (support/se-world.js)
+  'zoom recordings backup', 'event collection',
   // auth-chain + dashboard (shared shape; testrunid-scoped so other runs are untouched)
   'user_data', 'profile_data', 'users_roles', 'dashboard',
 ];
@@ -340,6 +347,9 @@ async function teardownEvomap() {
       for (const d of snap.docs) await d.ref.delete().catch(() => {});
     }
   }
+
+  // The se_<backupId> participant videos the EMN-SE button writes carry no testrunid either.
+  await deleteSeVideos(db, TESTRUNID);
 
   // Also delete the Auth users (uids carry the run id).
   const auth = admin.auth();
