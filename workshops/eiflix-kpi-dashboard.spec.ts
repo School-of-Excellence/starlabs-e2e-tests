@@ -4,7 +4,8 @@
 //   EKD-01  Today: every number card equals an INDEPENDENT oracle computed here from the emulator's own documents —
 //           Sign-ups, First video within 24 h, Avg watch time per user (+ active users), Video completion — total and
 //           Website | Android | iPhone | TV. The seeded app watcher whose only login is a WEBSITE login is "phone not
-//           known" (negative control: a web login never names a phone). Installs and Top cities say Coming soon.
+//           known" (negative control: a web login never names a phone). Top cities says Coming soon; Installs has
+//           its number (store reports, 2026-12-08 — see EKD-06).
 //   EKD-02  Last 7 days: Day-7 retention equals the oracle (a seeded sign-up 9 days ago who came back on day 8 counts,
 //           one 10 days ago who did not come back does not). Top videos by watch time: the seeded top video is #1 with
 //           the oracle's plays, viewers and watch time and a Website · Android · TV split. NEGATIVE CONTROLS: a
@@ -16,6 +17,14 @@
 //           Try again re-reads, and once the read works the numbers come back.
 //   EKD-05  An empty period: no sessions and no sign-ups → the cards say so instead of showing 0% or "NaN"; Refresh
 //           reads again.
+//   EKD-06  Installs (eiflixinstalls, written daily by the cloud function eiflixStoreInstalls from the Play / App Store
+//           reports): each period is that many days ENDING ON THE LATEST DAY BOTH STORES REPORTED; total = Android
+//           new users + iPhone first-time downloads; TV its own number; Website "—". Equals the oracle for Last 7
+//           days, Today and Last 30 days. NEGATIVE CONTROLS: a doc for today (never counted), the two newest days
+//           with only the App Store (the period must not end there), a day 40 back (outside Last 30 days).
+//           Every card and Top videos has an (i) (2026-12-08): keyboard focus shows what it counts, Esc closes it.
+//   EKD-07  Installs read fails → only the Installs card says so (Sign-ups keeps its number); Try again brings it
+//           back. No store numbers at all → the card says so.
 //
 // Recon (starlabs-angular src/app/New-Workshop/eiflix-kpi-dashboard/): eiflix-kpi.engine.ts (the math), eiflix-kpi.data.ts
 // (three REST runQuery reads: new_user_data.created, `content analytics`.logdate, loginlog.date — select masks, date
@@ -23,7 +32,8 @@
 // plain code; it never imports the app.
 //
 // THE WORLD (seeded per test, removed after): profiles `${RUN}_kpi_*` in new_user_data, `content analytics` sessions
-// and loginlog rows, timed relative to now. Hooks: `ekd-*` (eiflix-kpi-dashboard.component.html) — all new with this
+// and loginlog rows, timed relative to now; eiflixinstalls days (doc id = the India date, as the cloud function
+// writes them) relative to today in India. Hooks: `ekd-*` (eiflix-kpi-dashboard.component.html) — all new with this
 // screen, so the hub-ahead guard (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
 import { test, expect, Page, Route, Locator } from '@playwright/test';
 import { installWshopStubs, loginAsWshopAdmin } from './support/wshop';
@@ -89,7 +99,29 @@ async function seedWorld(): Promise<void> {
   await session(P.back, V.unk, 'Eiflixweb', 300, 100, 600, 1 * DAY);               // came back on day 8
   await session(P.web, V.bt, 'Breakthroughs', 900_000, 600, 600, 12 * MIN);       // NOT EiFlix
   await session(P.web, V.nop, null, 800_000, 600, 600, 13 * MIN);                 // no platform: NOT counted
+
+  // Store installs, by India day (0 = today). Both stores up to 3 days back; the App Store alone for the 2 newest.
+  for (const [back, android, ios, tv] of INSTALL_DAYS) {
+    const date = istDate(now, back);
+    const doc: Record<string, unknown> = { date };
+    if (android !== null) doc['android'] = { newusers: android, installevents: android + 1, activedevices: 400 };
+    if (ios !== null) doc['ios'] = { firsttimedownloads: ios, redownloads: 1, updates: 3, bycountry: { IN: ios } };
+    if (tv !== null) doc['androidtv'] = { newusers: tv, installevents: tv };
+    if (android !== null && ios !== null) doc['installs'] = android + ios;
+    await put('eiflixinstalls', date, doc);
+  }
 }
+
+/** [India days back, Android new users, iPhone first-time downloads, TV new users]; null = that store has not reported. */
+const INSTALL_DAYS: Array<[number, number | null, number | null, number | null]> = [
+  [0, 50, 50, 50],          // today: NEVER counted
+  [1, null, 9, null],       // App Store only (Play reports ~4 days late): the period must not end here
+  [2, null, 8, null],
+  [3, 9, 2, 0], [4, 6, 4, 1], [5, 4, 4, 2], [6, 9, 8, 0], [7, 9, 8, 0], [8, 5, 6, 1], [9, 8, 7, 0],
+  [12, 3, 2, 1],            // inside Last 30 days only
+  [40, 500, 500, 500],      // read (40 days back) but outside Last 30 days: NOT counted
+];
+const istDate = (now: number, back: number) => new Date(istMidnight(now, back) + IST).toISOString().slice(0, 10);
 
 async function removeWorld(): Promise<void> {
   for (const [c, id] of written.splice(0)) await (db() as any).collection(c).doc(id).delete().catch(() => undefined);
@@ -209,6 +241,22 @@ async function oracle(period: 'today' | '7d', now = Date.now()) {
   };
 }
 
+/** Installs oracle: N days ending on the newest day (before today) that has BOTH stores; TV apart. */
+function installsOracle(period: 'today' | '7d' | '30d') {
+  const now = Date.now();
+  const days = INSTALL_DAYS.map(([back, a, i, t]) => ({ back, a, i, t }));
+  const latest = Math.min(...days.filter(d => d.back > 0 && d.a !== null && d.i !== null).map(d => d.back));
+  const len = period === 'today' ? 1 : period === '7d' ? 7 : 30;
+  const inside = days.filter(d => d.back >= latest && d.back < latest + len);
+  const sum = (f: (d: typeof days[number]) => number | null) => inside.reduce((n, d) => n + (f(d) ?? 0), 0);
+  const android = sum(d => d.a), ios = sum(d => d.i), tv = sum(d => d.t);
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const fmt = (back: number) => { const d = istDate(now, back); return `${+d.slice(8, 10)} ${MON[+d.slice(5, 7) - 1]}`; };
+  const from = latest + len - 1;
+  const range = len === 1 ? fmt(latest) : `${fmt(from)} – ${fmt(latest)}`;   // same year: true for these offsets except around 1 Jan
+  return { total: fmtCount(android + ios), android: fmtCount(android), ios: fmtCount(ios), tv: fmtCount(tv), range, crossesYear: istDate(now, from).slice(0, 4) !== istDate(now, latest).slice(0, 4) };
+}
+
 // ─────────────────────────── page helpers ───────────────────────────
 
 const flat = (s: string | null) => (s ?? '').replace(/\s+/g, ' ').trim();
@@ -298,7 +346,8 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     await expect(co.getByTestId('ekd-what')).toContainText(`of ${o.completion!.plays} plays reached 90%`);
     for (const s of SURFACES) await expect(splitValue(co, s), `EKD-01: completion ${s}`).toHaveText(o.completion!.split[s]);
 
-    await expect(page.getByTestId('ekd-card-installs'), 'EKD-01: installs is coming soon').toContainText('Coming soon');
+    await expect(page.getByTestId('ekd-card-installs').getByTestId('ekd-total'), 'EKD-01: installs has its number (EKD-06 checks it)').toBeVisible();
+    await expect(page.getByTestId('ekd-card-installs'), 'EKD-01: installs is no longer coming soon').not.toContainText('Coming soon');
     await expect(page.getByTestId('ekd-card-cities'), 'EKD-01: top cities is coming soon').toContainText('Coming soon');
     await expect(page.getByTestId('ekd-notes'), 'EKD-01: how it is counted').toContainText('phone not known');
   });
@@ -397,5 +446,60 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     }
     await page.getByTestId('ekd-refresh').click();
     await expect(page.getByTestId('ekd-card-avgwatch').getByTestId('ekd-total'), 'EKD-05: Refresh reads again').toBeVisible({ timeout: 60_000 });
+  });
+
+  test('EKD-06 Installs: N days ending on the latest day both stores reported; Android + iPhone, TV apart', async ({ page }) => {
+    await openKpis(page);
+    const ins = page.getByTestId('ekd-card-installs');
+    await expect(ins.getByTestId('ekd-total'), 'EKD-06: installs has its number').toBeVisible({ timeout: 60_000 });
+    for (const period of ['7d', 'today', '30d'] as const) {
+      if (period === 'today') await page.getByTestId('ekd-period-today').click();
+      if (period === '30d') await page.getByTestId('ekd-period-30d').click();
+      const tab = period === 'today' ? page.getByTestId('ekd-period-today') : period === '7d' ? page.getByTestId('ekd-period-7d') : page.getByTestId('ekd-period-30d');
+      await expect(tab, `EKD-06 ${period}: the period is selected`).toHaveAttribute('aria-selected', 'true');
+      const o = installsOracle(period);
+      await expect.poll(() => totalOf(ins), { message: `EKD-06 ${period}: total = Android + iPhone` }).toBe(o.total);
+      await expect(splitValue(ins, 'android'), `EKD-06 ${period}: Android`).toHaveText(o.android);
+      await expect(splitValue(ins, 'ios'), `EKD-06 ${period}: iPhone`).toHaveText(o.ios);
+      await expect(splitValue(ins, 'tv'), `EKD-06 ${period}: TV, its own number`).toHaveText(o.tv);
+      await expect(splitValue(ins, 'web'), `EKD-06 ${period}: no website installs`).toHaveText('—');
+      if (!o.crossesYear) await expect(ins.getByTestId('ekd-what'), `EKD-06 ${period}: the days it covers`).toHaveText(`Android + iPhone · ${o.range}`);
+    }
+    // [NEGATIVE CONTROLS] today's doc (50+50), the App-Store-only days and the day 40 back never reach the total.
+    expect(installsOracle('30d').total, 'EKD-06 oracle sanity: 30 days excludes today and day 40').toBe(fmtCount(9 + 2 + 6 + 4 + 4 + 4 + 9 + 8 + 9 + 8 + 5 + 6 + 8 + 7 + 3 + 2));
+
+    // Every card and Top videos explains itself: keyboard focus shows the (i) panel, Esc closes it.
+    await expect(page.getByTestId('ekd-info'), 'EKD-06: six cards + Top videos have an (i)').toHaveCount(7);
+    const tip = ins.getByTestId('ekd-info-text');
+    await expect(tip, 'EKD-06: the panel is closed at first').toBeHidden();
+    await ins.getByTestId('ekd-info').focus();
+    await expect(tip, 'EKD-06: focus opens it').toBeVisible();
+    await expect(tip).toContainText('first-time downloads by an Apple ID');
+    await page.keyboard.press('Escape');
+    await expect(tip, 'EKD-06: Esc closes it').toBeHidden();
+    for (const text of await page.getByTestId('ekd-info-text').allTextContents()) expect(text.trim().length, 'EKD-06: no empty (i) panel').toBeGreaterThan(40);
+  });
+
+  test('EKD-07 Installs: a failed read says so on that card only, Try again brings it back; no store numbers says so', async ({ page }) => {
+    expected = [/EiFlix KPIs: the installs read failed/, /status of 500/];
+    const fail = await interceptRunQuery(page, 'eiflixinstalls', 'fail');
+    try {
+      await openKpis(page);
+      await expect(page.getByTestId('ekd-card-installs').getByTestId('ekd-card-error'), 'EKD-07: installs says it failed').toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('ekd-card-signups').getByTestId('ekd-total'), 'EKD-07: sign-ups does not depend on it').toBeVisible({ timeout: 60_000 });
+      await fail.dispose();
+      await page.getByTestId('ekd-card-installs').getByTestId('ekd-retry').click();
+      await expect(page.getByTestId('ekd-card-installs').getByTestId('ekd-total'), 'EKD-07: Try again brings it back').toHaveText(installsOracle('7d').total, { timeout: 60_000 });
+    } finally {
+      await fail.dispose().catch(() => undefined);
+    }
+    const none = await interceptRunQuery(page, 'eiflixinstalls', 'empty');
+    try {
+      await page.getByTestId('ekd-refresh').click();
+      await expect(page.getByTestId('ekd-card-installs').getByTestId('ekd-card-empty'), 'EKD-07: no store numbers yet').toContainText('No store numbers yet', { timeout: 60_000 });
+      await expect(page.locator('[data-testid="ekd-page"]'), 'EKD-07: never NaN').not.toContainText('NaN');
+    } finally {
+      await none.dispose();
+    }
   });
 });

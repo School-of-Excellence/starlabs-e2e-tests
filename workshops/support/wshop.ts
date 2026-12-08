@@ -538,6 +538,30 @@ export async function setupOverviewShape(): Promise<void> {
   await db.collection('workshop participant enrolled').doc(wsIds.ENR_B).set({ status: 'enrolled' }, { merge: true });
 }
 
+/**
+ * PRECONDITION for WDC-14 (on top of setupOverviewShape): the zoom call gets a recording (`zoomvideoref`, any
+ * episodes ref — the dashboard only checks it is set), and
+ *   p0's OWN zoom set (same challengeid) says zoomvideowatch 'completed'   → counted;
+ *   p1's set at the SAME POSITION is another call (challengeid `${RUN}_zoom_old`) marked 'completed'
+ *       → NOT counted (negative control: the set is found by challengeid, as the EiFlix app writes it).
+ * The spec asserts what the APP counted and listed; this only sets the inputs. Undone by teardownOverviewShape().
+ */
+export async function setupZoomRecordingWatch(): Promise<void> {
+  const admin = seed.initAdmin();
+  const db = admin.firestore();
+  const T = admin.firestore.Timestamp;
+  const read = async (col: string, id: string) => ((await db.collection(col).doc(id).get()).data()?.['challenges'] || []) as any[];
+  const ws = await read('workshopconfiguration', wsIds.W_DASH);
+  ws[2] = { ...ws[2], zoomvideoref: db.doc(`episodes/${RUN}_zoomrec`) };
+  await db.collection('workshopconfiguration').doc(wsIds.W_DASH).set({ challenges: ws }, { merge: true });
+  const a = await read('participant workshop', wsIds.PW_A);
+  a[2] = { ...a[2], zoomvideowatch: 'completed', zoomvideowatchedat: T.now() };
+  await db.collection('participant workshop').doc(wsIds.PW_A).set({ challenges: a }, { merge: true });
+  const b = await read('participant workshop', wsIds.PW_B);
+  b[2] = { ...b[2], challengeid: `${RUN}_zoom_old`, zoomvideowatch: 'completed', zoomvideowatchedat: T.now() };
+  await db.collection('participant workshop').doc(wsIds.PW_B).set({ challenges: b }, { merge: true });
+}
+
 /** Back to the seed: one challenge on W_DASH, p0 1-of-2 complete, p1 untouched. */
 export async function teardownOverviewShape(): Promise<void> {
   const admin = seed.initAdmin();

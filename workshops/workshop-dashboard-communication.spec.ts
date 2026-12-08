@@ -26,12 +26,16 @@
 //     made of them: the panel rows, the card figures (against the figures the page showed before the writes) and the
 //     uid the APP writes into the group on Add to group. Total Enrolled +2 is only a sync point (the unfixed app gets
 //     it right too); every other check fails on the unfixed app.
+//   • WDC-17 (2026-12-08): a zoom call WITH a recording (`zoomvideoref`) shows who watched it — the EiFlix app writes
+//     `zoomvideowatch: 'completed'` on the person's own zoom set — as a Completed chip that opens them in the side
+//     panel. Negative control: p1's set at the same position is another call (other challengeid) marked completed and
+//     must not count. Without a recording the row stays chip-less (WDC-13).
 // All reads are single-equality / collection scans — NO composite index needed.
 import { test, expect, Page, Locator } from '@playwright/test';
 import {
   wsIds, wsAddIds, wsMetaNames, wsUids, installWshopStubs, loginAsWshopAdmin, alignWorkshopMetadataNames,
   resetParticipantWorkshopP0, stampParticipantWorkshopP0Completed, stampParticipantWorkshopP0TextAssignment, wsP0AssignmentAnswer,
-  setupOverviewShape, teardownOverviewShape,
+  setupOverviewShape, teardownOverviewShape, setupZoomRecordingWatch,
   setupChatGroupPrecondition, teardownChatGroupPrecondition, giveP1LoginRef, chatGroupMembers,
   wsProfileIds, seedWatiConfig, clearWatiConfig, captureWorkshopProgressSend, pickWatiTemplate,
   enrollLateNewUsers, clearLateEnrollees, wsLatePeople,
@@ -627,6 +631,38 @@ test.describe('Workshop dashboard — Exist Users Enrolled card + Communication 
       const panel = page.locator('.participant-panel.panel-visible');
       await expect(panel.locator('mat-card.participant-card'), 'WDC-13: one blocked participant').toHaveCount(1, { timeout: 30_000 });
       await expect(panel.locator('mat-card.participant-card').first()).toContainText(wsMetaNames.p1);
+      await page.getByTestId('wd-close-participant-panel-61').click();
+    } finally {
+      await teardownOverviewShape();
+    }
+  });
+
+  // ===========================================================================================
+  // WDC-17 — a zoom call with a recording: who watched it, as a Completed chip → side panel
+  // ===========================================================================================
+  test('WDC-17 a zoom row with a recording shows who watched it as Completed and opens them in the side panel', async ({ page }) => {
+    await setupOverviewShape();
+    try {
+      await setupZoomRecordingWatch();
+      await openDashboard(page);
+      const rows = page.locator('.cpo-card');
+      await expect(rows, 'WDC-17: three overview rows').toHaveCount(3, { timeout: 60_000 });
+      const row3 = rows.nth(2);
+      await expect(row3).toContainText('Live Call');
+      await expect(row3.getByTestId('wdash-zoom-watched-chip'), 'WDC-17: p0 watched; p1\'s mark is on another call').toHaveText(/^\s*1 Completed\s*$/, { timeout: 30_000 });
+      await expect(row3, 'WDC-17: no "no per-person status" note once there is a recording').not.toContainText('no per-person status');
+      // [NEGATIVE CONTROL] the other rows are unchanged by the zoom marks.
+      await expect(rows.nth(0).locator('.cpo-hd-chips .cpo-chip').filter({ hasText: 'Completed' })).toHaveText(/^\s*1 Completed\s*$/);
+
+      await row3.locator('.cpo-card-hd').click();
+      const btn = row3.getByTestId('wdash-zoom-watched-btn');
+      await expect(btn, 'WDC-17: the same count when opened').toHaveText(/^\s*1 Completed\s*$/);
+      await btn.click();
+      const panel = page.locator('.participant-panel.panel-visible');
+      await expect(panel.locator('mat-card.participant-card'), 'WDC-17: one person watched').toHaveCount(1, { timeout: 30_000 });
+      await expect(panel.locator('mat-card.participant-card').first()).toContainText(wsMetaNames.p0);
+      await expect(panel, 'WDC-17: p1 is not listed').not.toContainText(wsMetaNames.p1);
+      await expect(page.getByTestId('wdash-panel-title')).toContainText('Recording watched');
       await page.getByTestId('wd-close-participant-panel-61').click();
     } finally {
       await teardownOverviewShape();
