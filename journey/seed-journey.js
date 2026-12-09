@@ -508,6 +508,9 @@ async function seedJourney() {
     E: { pf: `${TESTRUNID}_pf_hc_e`, name: `JCH Echo ${TESTRUNID}`, status: 'active', fin: 'regular', coach: PF.journeycoach },
     F: { pf: `${TESTRUNID}_pf_hc_f`, name: `JCH Foxtrot ${TESTRUNID}`, status: 'active', fin: 'late', coach: PF.journeycoach },
     X: { pf: `${TESTRUNID}_pf_hc_x`, name: `JCH Xray ${TESTRUNID}`, status: 'active', fin: 'defaulted', coach: PF.admin },
+    // G: the slide-over Products timeline (JCH-21). Clean like E on every other rule (regular, no A&H, no
+    // tickets, no appointments), so it moves no JCH figure. Its purchases are seeded below.
+    G: { pf: `${TESTRUNID}_pf_hc_g`, name: `JCH Golf ${TESTRUNID}`, status: 'active', fin: 'regular', coach: PF.journeycoach },
   };
   for (const p of Object.values(HC)) {
     await db.collection('participant metadata').doc(p.pf).set({
@@ -543,6 +546,47 @@ async function seedJourney() {
     docid: `${TESTRUNID}_AH_B`, profileid: HC.B.pf, source: 'ask AH', tagged: true, resolved: false,
     created: days(-3), message: `JCH ask question ${TESTRUNID}`, ...tag,
   });
+
+  //    JCH-21 slide-over Products timeline for G (participant-slideover loadProducts, Sashong 158ae620).
+  //    CF-CONSISTENT: journey_to_pmd rebuilds customerstatus / subscription dates from G's
+  //    participantjourneyproduct rows that HAVE a journeyref; any second journey (completed or cancelled)
+  //    would turn G to 'none'. So only LIVE carries a journeyref (ongoing, ends +200d = the metadata above,
+  //    so the CF derives exactly 'active'); OLD (completed) and CXL (cancelled) have none, which the CF skips
+  //    and the slide-over still reads. productsdata_to_pmd rebuilds only G's active/consumed/unconsumed
+  //    lists, which no JCH case reads for G. Every PP carries sequenceorder (the CF query orders on it).
+  //      LIVE  J1 · ongoing · PP_G1 + PP_G2 completed (same product → one row ×2), PP_G3 no status with the
+  //            'Bonus' package (unconsumed, tagged), PP_G4 CANCELLED (must not show)
+  //      OLD   no journey · completed · PP_G5 completed · named from its purchase's watsonpurchaselabel
+  //      CXL   no journey · CANCELLED (must not show)
+  //    PKG1 ('Test Package …') is the negative control for the tag: only bonus / addons / gift names show.
+  {
+    const G = HC.G.pf;
+    const pkgBonus = db.collection('package').doc(`${TESTRUNID}_PKG_BONUS`);
+    await pkgBonus.set({ docid: pkgBonus.id, package: 'Bonus', nonjourney: true, ...tag });
+    const pkg1 = db.collection('package').doc(ID.PKG1);
+    const pp = (k, prod, seq, extra) => db.collection('participantsproduct').doc(`${TESTRUNID}_PP_${k}`).set({
+      docid: `${TESTRUNID}_PP_${k}`, profileid: G, productref: productRef(prod), packageref: pkg1,
+      sequenceorder: seq, deliverymode: 'Priority Mode', ...extra, ...tag,
+    });
+    await pp('G1', ID.P1, 0, { status: 'completed', statusdate: { completed: days(-20) } });
+    await pp('G2', ID.P1, 1, { status: 'completed', statusdate: { completed: days(-10) } });
+    await pp('G3', ID.P2, 2, { status: null, subscriptionend: days(100), packageref: pkgBonus });
+    await pp('G4', ID.P2, 3, { status: 'cancelled' });
+    await pp('G5', ID.P1, 4, { status: 'completed', statusdate: { completed: days(-300) } });
+    const item = (k, prod) => ({ participantproductid: `${TESTRUNID}_PP_${k}`, productref: productRef(prod) });
+    const purOld = db.collection('journeyproductpurchase').doc(`${TESTRUNID}_PUR_G_OLD`);
+    await purOld.set({ docid: purOld.id, profileid: G, watsonpurchaselabel: `JCH Golf Legacy Plan ${TESTRUNID}`, ...tag });
+    const pjp = (k, extra) => db.collection('participantjourneyproduct').doc(`${TESTRUNID}_PJP_G_${k}`).set({
+      docid: `${TESTRUNID}_PJP_G_${k}`, profileid: G, onboarded: true, paymentplan: 'full', ...extra, ...tag,
+    });
+    await pjp('LIVE', { journeyref: journeyRef(ID.J1), journeystatus: 'ongoing', purchasedate: days(-30),
+      subscriptionstart: days(-30), subscriptionend: days(200),
+      participantproducts: [item('G1', ID.P1), item('G2', ID.P1), item('G3', ID.P2), item('G4', ID.P2)] });
+    await pjp('OLD', { journeyref: null, journeystatus: 'completed', purchaseref: purOld, purchasedate: days(-400),
+      subscriptionstart: days(-400), subscriptionend: days(-35), participantproducts: [item('G5', ID.P1)] });
+    await pjp('CXL', { journeyref: null, journeystatus: 'cancelled', purchasedate: days(-500),
+      subscriptionstart: days(-500), subscriptionend: days(-450), participantproducts: [] });
+  }
 
   //    Journey-coach appointments for the Schedule split (JCH-07). Tomorrow noon lands in "Next 7 days",
   //    yesterday noon in "Overdue". The cancelled one and the attended one must NOT reach the schedule.
@@ -941,6 +985,8 @@ const SEEDED = [
   // JC Health world (JCH-*): A&H feedback + journey-coach appointments
   // clientissue: the JE dashboard's Participant Health tickets tile (JCD-01)
   'love letter', 'ask AH', 'appointments', 'clientissue',
+  // JCH-21 G's purchase (the slide-over names a journey-less purchase from it)
+  'journeyproductpurchase',
   // follow-ups (JCH-15/16): seeded schedule / schedule_done events
   'healthtracker_activity',
   // auth-chain + dashboard (shared shape; testrunid-scoped so queue 'run1' is untouched)

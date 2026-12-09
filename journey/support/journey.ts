@@ -141,6 +141,7 @@ export const jchParticipants = {
   E: { pf: `${RUN}_pf_hc_e`, name: `JCH Echo ${RUN}` },
   F: { pf: `${RUN}_pf_hc_f`, name: `JCH Foxtrot ${RUN}` },
   X: { pf: `${RUN}_pf_hc_x`, name: `JCH Xray ${RUN}` },
+  G: { pf: `${RUN}_pf_hc_g`, name: `JCH Golf ${RUN}` },
 };
 /** FTO / Team Evolution world (seed-journey.js step 7) — its own run tag, see seedFto(). */
 const FTO_RUN = `${RUN}_fto`;

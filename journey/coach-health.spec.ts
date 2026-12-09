@@ -43,6 +43,10 @@
 // The embedded Ev. Prep board is its own component (prefix `evp`) and has its own spec, jc-evprep-board.spec.ts.
 //   Needs attention: finance (locked / defaulted) is OUT since Joshua's 3ccd560d — JCH-04 / JCH-10 assert that;
 //   the Defaulted figure moved to the hero finance chip (.ios2-fin-n).
+//   2026-12-09 PULL (Sashong 158ae620, starlabs-angular charan-release): the slide-over Products timeline. Seed
+//   participant G (clean on every other rule) has a live journey, a journey-less completed purchase and a cancelled
+//   one; the PP rows carry a duplicate product, a Bonus-package product and a cancelled product (JCH-21).
+//   Hooks: jcso-prod-toggle / -count / -node / -detail / -consumed / -unconsumed / -row.
 //   Follow-ups world (seed step 6): A overdue · B today · C in 3 days · E in 20 days (beyond the horizon) ·
 //   F closed by a schedule_done · X off-base. Expected buckets are re-derived from those docs (JCH-15).
 //
@@ -534,6 +538,73 @@ test.describe('Journey — JC Health (finance tiles, Needs-attention rule, A&H t
 
     await row(page, P.F.name).click();
     await expect(so.getByTestId('jcso-up-count'), 'JCH-20: F shows 0').toHaveText(String(expF), { timeout: 30_000 });
+  });
+
+  test('JCH-21 the slide-over Products timeline: oldest journey first, cancelled ones hidden, consumed vs unconsumed per journey', async ({ page }) => {
+    // App (Sashong 158ae620, participant-slideover loadProducts): non-cancelled participantjourneyproduct rows, oldest
+    // first; each lists its participantsproduct rows minus cancelled ones, split completed vs not; the same product
+    // with the same status shows once ×N; a bonus / addons / gift package is shown as a tag; a journey-less
+    // purchase is named from its journeyproductpurchase.watsonpurchaselabel. The newest journey opens by default.
+    // ORACLE: the expected nodes and counts are re-derived from G's seeded source docs through the Admin SDK.
+    const pjps = (await queryWhere('participantjourneyproduct', [['profileid', '==', P.G.pf]])) as any[];
+    const pps = (await queryWhere('participantsproduct', [['profileid', '==', P.G.pf]])) as any[];
+    const ppById = new Map(pps.map((d) => [d.id, d]));
+    const visible = pjps.filter((j) => !['cancelled', 'shifted'].includes(String(j.journeystatus ?? '').toLowerCase()))
+      .sort((a, b) => a.purchasedate.toMillis() - b.purchasedate.toMillis());
+    const split = (j: any) => {
+      const rows = (j.participantproducts ?? []).map((x: any) => ppById.get(x.participantproductid))
+        .filter((pp: any) => pp && !['cancelled', 'shifted'].includes(pp.status));
+      const consumed = rows.filter((pp: any) => pp.status === 'completed').length;
+      return { consumed, unconsumed: rows.length - consumed };
+    };
+    expect(pjps.length, 'JCH-21 precondition: G has three purchases (one cancelled)').toBe(3);
+    expect(visible.map((j) => j.journeystatus), 'JCH-21 precondition: completed (old) then ongoing (live)').toEqual(['completed', 'ongoing']);
+    const [old, live] = visible.map(split);
+    expect(live, 'JCH-21 precondition: LIVE has 2 consumed, 1 unconsumed (the cancelled PP is dropped)').toEqual({ consumed: 2, unconsumed: 1 });
+    expect(old).toEqual({ consumed: 1, unconsumed: 0 });
+
+    await openDashboard(page);
+    await openParticipants(page);
+    await row(page, P.G.name).click();
+    const so = page.locator('app-participant-slideover');
+    await expect(so.getByTestId('jcso-prod-count'), 'JCH-21: two journeys — the cancelled one is not counted').toHaveText(String(visible.length), { timeout: 30_000 });
+
+    const nodes = so.getByTestId('jcso-prod-node');
+    await expect(nodes).toHaveCount(2);
+    await expect(nodes.nth(0), 'JCH-21: oldest first; no journey → named from the purchase label').toContainText(`JCH Golf Legacy Plan ${RUN}`);
+    await expect(nodes.nth(0)).toHaveAttribute('data-status', 'completed');
+    await expect(nodes.nth(1)).toContainText(`Test Journey ${RUN}`);
+    await expect(nodes.nth(1)).toHaveAttribute('data-status', 'ongoing');
+
+    // The newest journey is open by default.
+    const detail = so.getByTestId('jcso-prod-detail');
+    await expect(detail).toHaveCount(1);
+    await expect(nodes.nth(1)).toHaveAttribute('aria-expanded', 'true');
+    const consumed = detail.getByTestId('jcso-prod-consumed');
+    const unconsumed = detail.getByTestId('jcso-prod-unconsumed');
+    await expect(consumed).toContainText(`Consumed (${live.consumed})`);
+    await expect(consumed.getByTestId('jcso-prod-row'), 'JCH-21: two completed PPs of one product → one row').toHaveCount(1);
+    await expect(consumed.getByTestId('jcso-prod-row')).toContainText(`Test Product ${RUN}`);
+    await expect(consumed.getByTestId('jcso-prod-row')).toContainText('×2');
+    await expect(consumed.getByTestId('jcso-prod-row'), 'JCH-21: PKG1 is not a bonus package — no tag').not.toContainText('Test Package');
+    await expect(unconsumed).toContainText(`Unconsumed (${live.unconsumed})`);
+    await expect(unconsumed.getByTestId('jcso-prod-row'), 'JCH-21: the cancelled PP is not listed').toHaveCount(1);
+    await expect(unconsumed.getByTestId('jcso-prod-row')).toContainText(`Test Product Two ${RUN}`);
+    await expect(unconsumed.getByTestId('jcso-prod-row'), 'JCH-21: the Bonus package shows as a tag').toContainText('Bonus');
+
+    // Opening the old journey switches the detail; clicking it again closes it.
+    await nodes.nth(0).click();
+    await expect(detail).toHaveCount(1);
+    await expect(detail.getByTestId('jcso-prod-consumed')).toContainText(`Consumed (${old.consumed})`);
+    await expect(detail.getByTestId('jcso-prod-unconsumed')).toContainText('Nothing left unconsumed.');
+    await nodes.nth(0).click();
+    await expect(detail).toHaveCount(0);
+
+    // The section header collapses the whole timeline.
+    await so.getByTestId('jcso-prod-toggle').click();
+    await expect(nodes).toHaveCount(0);
+    await so.getByTestId('jcso-prod-toggle').click();
+    await expect(nodes).toHaveCount(2);
   });
 
   test('JCH-17 the Defaulted mini card filters Participants to the defaulted participant and says how many show', async ({ page }) => {
