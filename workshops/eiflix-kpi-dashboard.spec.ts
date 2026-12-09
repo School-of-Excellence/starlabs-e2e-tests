@@ -1,11 +1,14 @@
 // eiflix-kpi-dashboard.spec.ts — marketing's EiFlix KPI dashboard (/eiflixkpidashboard, starlabs-angular 2026-12-07;
-// plan specs/plans/2026-12-07-eiflix-kpi-dashboard.md, journal specs/journals/2026-12-07-eiflix-kpi-dashboard.md).
+// plan specs/plans/2026-12-07-eiflix-kpi-dashboard.md, journal specs/journals/2026-12-07-eiflix-kpi-dashboard.md;
+// redesigned 2026-12-09 — journal Round 8: Sign-ups hero + area chart, Installs bars, ring cards, custom date range;
+// the Top cities card is gone).
 //
 //   EKD-01  Today: every number card equals an INDEPENDENT oracle computed here from the emulator's own documents —
 //           Sign-ups, First video within 24 h, Avg watch time per user (+ active users), Video completion — total and
-//           Website | Android | iPhone | TV. The seeded app watcher whose only login is a WEBSITE login is "phone not
-//           known" (negative control: a web login never names a phone). Top cities says Coming soon; Installs has
-//           its number (store reports, 2026-12-08 — see EKD-06).
+//           Website | Android | iPhone | TV (a platform with nothing to show has no chip; Sign-ups always lists
+//           Website, Android and iPhone). The seeded app watcher whose only login is a WEBSITE login is "phone not
+//           known" (negative control: a web login never names a phone). The header's date line follows the period.
+//           No Top cities anywhere; Installs has its number (store reports — see EKD-06).
 //   EKD-02  Last 7 days: Day-7 retention equals the oracle (a seeded sign-up 9 days ago who came back on day 8 counts,
 //           one 10 days ago who did not come back does not). Top videos by watch time: the seeded top video is #1 with
 //           the oracle's plays, viewers and watch time and a Website · Android · TV split. NEGATIVE CONTROLS: a
@@ -19,32 +22,58 @@
 //           reads again.
 //   EKD-06  Installs (eiflixinstalls, written daily by the cloud function eiflixStoreInstalls from the Play / App Store
 //           reports): each period is that many days ENDING ON THE LATEST DAY BOTH STORES REPORTED; total = Android
-//           new users + iPhone first-time downloads; TV its own number; Website "—". Equals the oracle for Last 7
-//           days, Today and Last 30 days. NEGATIVE CONTROLS: a doc for today (never counted), the two newest days
-//           with only the App Store (the period must not end there), a day 40 back (outside Last 30 days).
-//           Every card and Top videos has an (i) (2026-12-08): keyboard focus shows what it counts, Esc closes it.
+//           new users + iPhone first-time downloads; TV its own chip, "not in total"; no Website cell. Equals the
+//           oracle for Last 7 days, Today and Last 30 days. NEGATIVE CONTROLS: a doc for today (never counted), the
+//           two newest days with only the App Store (the period must not end there), a day 40 back (outside Last 30
+//           days). Every card and Top videos has an (i): keyboard focus shows what it counts, Esc closes it.
 //   EKD-07  Installs read fails → only the Installs card says so (Sign-ups keeps its number); Try again brings it
 //           back. No store numbers at all → the card says so.
+//   EKD-08  Charts: the Sign-ups area chart has one point per day (Last 7 days) / per India hour (Today) and its points
+//           are the oracle's buckets — they add up to the card's total, the peak is marked with its value; the Installs
+//           chart has one stacked bar per day of the installs window whose Android / iPhone numbers add up to the card.
+//           No NaN in any chart and no sideways scroll at 1440, 1280 and 1024 wide.
+//   EKD-09  Ring cards: the % in the centre, the ring filled to it, platform chips = the oracle. Avg watch: one bar per
+//           platform, the longest at full length and the others in proportion. Top videos rows: rank badges (top 3
+//           gold), a play tile per row, the watch-time bar split by platform, a completion mini ring. "How these are
+//           counted" is folded until opened.
+//   EKD-10  Custom range: the popover opens from the current period with the earliest day named; the quick picks fill
+//           From / To; Last month → Apply: the button and the header line show the range and every card equals the
+//           oracle for exactly those days (Installs: the chosen days when the stores have reported them all).
+//   EKD-11  Custom range calendar: Monday-first months inside the allowed span only, today marked; first click =
+//           From, second = To (swapped when earlier); days before the earliest and after today can't be picked; a
+//           start before the earliest → the field goes red, the error line, Apply disabled; From after To → Apply
+//           disabled. Esc, Cancel and an outside click close it without changing the period; focus returns.
+//   EKD-12  An older range (70–60 days back, seeded data there) reads ONLY the missing days, per collection exactly the
+//           span its cards need (nothing the open-time read already has), the numbers equal the oracle, and a second
+//           visit to the same range reads nothing.
+//   EKD-13  Switching period while an older read is in flight: the watch cards wait, Sign-ups does not; Last 7 days
+//           then shows its own numbers at once, and the late read never overwrites them.
 //
 // Recon (starlabs-angular src/app/New-Workshop/eiflix-kpi-dashboard/): eiflix-kpi.engine.ts (the math), eiflix-kpi.data.ts
-// (three REST runQuery reads: new_user_data.created, `content analytics`.logdate, loginlog.date — select masks, date
-// ranges), eiflix-kpi-dashboard.component.{ts,html}. The oracle below re-implements the definitions from the plan in
-// plain code; it never imports the app.
+// (REST runQuery reads: new_user_data.created, `content analytics`.logdate, loginlog.date, eiflixinstalls.date — select
+// masks, date ranges; older days for a custom range read as separate spans), eiflix-kpi.range.ts (the allowed span, the
+// calendar), eiflix-kpi.charts.ts (the SVG geometry), eiflix-kpi-dashboard.component.{ts,html}. The oracle below
+// re-implements the definitions from the plan in plain code; it never imports the app.
 //
 // THE WORLD (seeded per test, removed after): profiles `${RUN}_kpi_*` in new_user_data, `content analytics` sessions
-// and loginlog rows, timed relative to now; eiflixinstalls days (doc id = the India date, as the cloud function
-// writes them) relative to today in India. Hooks: `ekd-*` (eiflix-kpi-dashboard.component.html) — all new with this
-// screen, so the hub-ahead guard (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
+// and loginlog rows, timed relative to now (plus a small world 60–72 days back for the older-range cases and one in
+// last month); eiflixinstalls days (doc id = the India date, as the cloud function writes them) relative to today in
+// India. Hooks: `ekd-*` (eiflix-kpi-dashboard.component.html) — all new with this screen, so the hub-ahead guard
+// (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
+// EKD_SHOTS_DIR (local only, unset in CI): EKD-08 / EKD-10 also save built-full.png, built-1024.png, built-range.png.
 import { test, expect, Page, Route, Locator } from '@playwright/test';
 import { installWshopStubs, loginAsWshopAdmin } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 import { db } from '../queue/support/firestore-admin';
 
 const RUN = process.env.WSHOP_RUNID || 'wshop';
+const SHOTS = process.env.EKD_SHOTS_DIR || '';
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, IST = 330 * MIN;
 const P = {
   web: `${RUN}_kpi_web`, android: `${RUN}_kpi_and`, ios: `${RUN}_kpi_ios`, unknown: `${RUN}_kpi_unk`, tv: `${RUN}_kpi_tv`,
   back: `${RUN}_kpi_back`, gone: `${RUN}_kpi_gone`, old: `${RUN}_kpi_old`,
+  // older-range world (EKD-10..13)
+  anc: `${RUN}_kpi_anc`, anc2: `${RUN}_kpi_anc2`, coh: `${RUN}_kpi_coh`, lm: `${RUN}_kpi_lm`,
 };
 const V = {
   top: { id: `${RUN}_kpi_v_top`, name: `KPI Top Video ${RUN}` },
@@ -53,11 +82,53 @@ const V = {
   unk: { id: `${RUN}_kpi_v_unk`, name: `KPI Unknown Phone Video ${RUN}` },
   bt: { id: `${RUN}_kpi_v_bt`, name: `KPI Breakthroughs Video ${RUN}` },
   nop: { id: `${RUN}_kpi_v_nop`, name: `KPI No Platform Video ${RUN}` },
+  old: { id: `${RUN}_kpi_v_old`, name: `KPI Old Range Video ${RUN}` },
 };
 const SURFACES = ['web', 'android', 'ios', 'tv'] as const;
 type Surface = typeof SURFACES[number];
 type Bucket = Surface | 'unknown';
 const LABEL: Record<Surface, string> = { web: 'Website', android: 'Android', ios: 'iPhone', tv: 'TV' };
+/** A period as the screen offers it: a preset, or a custom range of India days (yyyy-MM-dd, both inclusive). */
+type Per = 'today' | '7d' | '30d' | { from: string; to: string };
+/** The older range EKD-12 / EKD-13 apply (days back from today, India time). */
+const OLD_FROM_BACK = 70, OLD_TO_BACK = 60;
+
+// ─────────────────────────── days (India time) ───────────────────────────
+
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_NAME = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const istMidnight = (now: number, back: number) => {
+  const d = new Date(now + IST);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - back) - IST;
+};
+const istDate = (now: number, back: number) => new Date(istMidnight(now, back) + IST).toISOString().slice(0, 10);
+const dayStart = (d: string) => Date.parse(`${d}T00:00:00Z`) - IST;
+const addDay = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+const daysApart = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
+const lastDayOf = (y: number, m: number) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const fmtDay = (d: string, year = false) => `${+d.slice(8, 10)} ${MON[+d.slice(5, 7) - 1]}${year ? ' ' + d.slice(0, 4) : ''}`;
+/** "3 Dec" · "27 Nov – 3 Dec" · "29 Dec 2026 – 4 Jan 2027". */
+const fmtRange = (a: string, b: string) => {
+  if (a === b) return fmtDay(b);
+  const years = a.slice(0, 4) !== b.slice(0, 4);
+  return `${fmtDay(a, years)} – ${fmtDay(b, years)}`;
+};
+/** The header's date line: "3 Dec – 9 Dec 2026" · "9 Dec 2026". */
+const fmtTitle = (a: string, b: string) => (a === b ? fmtDay(b, true) : a.slice(0, 4) !== b.slice(0, 4) ? fmtRange(a, b) : `${fmtRange(a, b)} ${b.slice(0, 4)}`);
+const monthTitle = (d: string) => `${MONTH_NAME[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`;
+/** The earliest start a custom range allows: the same day 3 months before today (clamped to the month's last day). */
+function earliestOf(today: string): string {
+  let y = +today.slice(0, 4), m = +today.slice(5, 7) - 3;
+  if (m < 1) { m += 12; y -= 1; }
+  return `${y}-${pad2(m)}-${pad2(Math.min(+today.slice(8, 10), lastDayOf(y, m)))}`;
+}
+function lastMonthOf(today: string): { from: string; to: string } {
+  const y = +today.slice(0, 4), m = +today.slice(5, 7);
+  const py = m === 1 ? y - 1 : y, pm = m === 1 ? 12 : m - 1;
+  return { from: `${py}-${pad2(pm)}-01`, to: `${py}-${pad2(pm)}-${pad2(lastDayOf(py, pm))}` };
+}
+const oldRange = (now = Date.now()) => ({ from: istDate(now, OLD_FROM_BACK), to: istDate(now, OLD_TO_BACK) });
 
 // ─────────────────────────── the world ───────────────────────────
 
@@ -85,11 +156,13 @@ async function seedWorld(): Promise<void> {
   await put('loginlog', `${RUN}_kpi_l_unk`, { app: 'EiFlix Web', profileid: P.unknown, uid: P.unknown, date: at(1 * HOUR) });
 
   let n = 0;
-  const session = (profileid: string, v: { id: string; name: string }, platform: string | null, seconds: number, playhead: number, runtime: number, ago: number) =>
+  const sessionAt = (profileid: string, v: { id: string; name: string }, platform: string | null, seconds: number, playhead: number, runtime: number, when: Date) =>
     put('content analytics', `${RUN}_kpi_s${++n}`, {
       profileid, videoid: v.id, videoname: v.name, totaltimespend: seconds, lastwatchedtime: dur(playhead),
-      totalruntime: runtime, ...(platform ? { platform_name: platform } : {}), logdate: at(ago), from: 'eiflixcontent',
+      totalruntime: runtime, ...(platform ? { platform_name: platform } : {}), logdate: when, from: 'eiflixcontent',
     });
+  const session = (profileid: string, v: { id: string; name: string }, platform: string | null, seconds: number, playhead: number, runtime: number, ago: number) =>
+    sessionAt(profileid, v, platform, seconds, playhead, runtime, at(ago));
   await session(P.web, V.top, 'Eiflixweb', 200_000, 600, 3600, 20 * MIN);         // the top video, on the website
   await session(P.android, V.top, 'eiflixapp', 1_200, 3500, 3600, 15 * MIN);      // … on an Android phone (finished)
   await session(P.tv, V.top, 'Android TV', 900, 300, 3600, 25 * MIN);             // … on TV
@@ -99,6 +172,24 @@ async function seedWorld(): Promise<void> {
   await session(P.back, V.unk, 'Eiflixweb', 300, 100, 600, 1 * DAY);               // came back on day 8
   await session(P.web, V.bt, 'Breakthroughs', 900_000, 600, 600, 12 * MIN);       // NOT EiFlix
   await session(P.web, V.nop, null, 800_000, 600, 600, 13 * MIN);                 // no platform: NOT counted
+
+  // The older world (60–72 days back — never read on open): two sign-ups in the old range (an Android one who watched
+  // within a day, on a phone named by an app login there; a website one who did not) and a website sign-up in its
+  // retention cohort (a week earlier) who came back on day 8.
+  const morning = (back: number) => new Date(istMidnight(now, back) + 6 * HOUR);
+  await put('new_user_data', P.anc, { created: morning(65), platform_name: 'eiflixandroid', name: `KPI Ancient ${RUN}` });
+  await put('new_user_data', P.anc2, { created: morning(66), platform_name: 'eiflixweb', name: `KPI Ancient 2 ${RUN}` });
+  await put('new_user_data', P.coh, { created: morning(72), platform_name: 'eiflixweb', name: `KPI Cohort ${RUN}` });
+  await put('loginlog', `${RUN}_kpi_l_anc`, { app: 'EiFlix', device_os: 'Android 13', profileid: P.anc, uid: P.anc, date: new Date(morning(65).getTime() + HOUR) });
+  await sessionAt(P.anc, V.old, 'eiflixapp', 1_800, 1_700, 1_800, new Date(morning(65).getTime() + 2 * HOUR));   // finished, within 24 h
+  await sessionAt(P.coh, V.old, 'Eiflixweb', 300, 100, 600, morning(64));                                        // came back on day 8
+
+  // Last month (EKD-10): an iPhone sign-up two days into it who watched an hour later.
+  const lm = lastMonthOf(istDate(now, 0));
+  const lmAt = new Date(dayStart(addDay(lm.from, 2)) + 4 * HOUR);
+  await put('new_user_data', P.lm, { created: lmAt, platform_name: 'eiflixios', name: `KPI Last Month ${RUN}` });
+  await put('loginlog', `${RUN}_kpi_l_lm`, { app: 'EiFlix', device_os: 'iOS 18.1', profileid: P.lm, uid: P.lm, date: new Date(lmAt.getTime() + 30 * MIN) });
+  await sessionAt(P.lm, V.old, 'eiflixapp', 600, 590, 600, new Date(lmAt.getTime() + HOUR));
 
   // Store installs, by India day (0 = today). Both stores up to 3 days back; the App Store alone for the 2 newest.
   for (const [back, android, ios, tv] of INSTALL_DAYS) {
@@ -119,9 +210,9 @@ const INSTALL_DAYS: Array<[number, number | null, number | null, number | null]>
   [2, null, 8, null],
   [3, 9, 2, 0], [4, 6, 4, 1], [5, 4, 4, 2], [6, 9, 8, 0], [7, 9, 8, 0], [8, 5, 6, 1], [9, 8, 7, 0],
   [12, 3, 2, 1],            // inside Last 30 days only
-  [40, 500, 500, 500],      // read (40 days back) but outside Last 30 days: NOT counted
+  [40, 500, 500, 500],      // read on open (40 days back) but outside Last 30 days: NOT counted
+  [62, 7, 3, 1], [65, 4, 6, 0],   // the older range only: read when EKD-12 asks for it
 ];
-const istDate = (now: number, back: number) => new Date(istMidnight(now, back) + IST).toISOString().slice(0, 10);
 
 async function removeWorld(): Promise<void> {
   for (const [c, id] of written.splice(0)) await (db() as any).collection(c).doc(id).delete().catch(() => undefined);
@@ -129,10 +220,6 @@ async function removeWorld(): Promise<void> {
 
 // ─────────────────────────── the oracle (independent of the app) ───────────────────────────
 
-const istMidnight = (now: number, back: number) => {
-  const d = new Date(now + IST);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - back) - IST;
-};
 const lower = (v: any) => (v ?? '').toString().trim().toLowerCase();
 const ms = (v: any): number | null => (v && typeof v.toDate === 'function' ? v.toDate().getTime() : v instanceof Date ? v.getTime() : null);
 const head = (s: any): number => {
@@ -158,14 +245,28 @@ const fmtMin = (s: number | null) => {
 const fmtHours = (s: number) => (s < 3600 ? `${Math.round(s / 60)} min` : `${fmtCount(s / 3600)} h`);
 const pct = (a: number, b: number) => (b ? (a / b) * 100 : null);
 
-async function oracle(period: 'today' | '7d', now = Date.now()) {
-  const start = istMidnight(now, period === 'today' ? 0 : 6);
-  const watchFrom = istMidnight(now, 29), signupFrom = watchFrom - 7 * DAY;
+/** The period's days and moments: a preset or a range ending today ends now; an older range at its last day's end. */
+function spanOf(per: Per, now: number): { from: string; to: string; start: number; end: number } {
+  const today = istDate(now, 0);
+  if (per === 'today' || per === '7d' || per === '30d') {
+    const back = per === 'today' ? 0 : per === '7d' ? 6 : 29;
+    return { from: istDate(now, back), to: today, start: istMidnight(now, back), end: now };
+  }
+  return { ...per, start: dayStart(per.from), end: per.to >= today ? now : dayStart(addDay(per.to, 1)) - 1 };
+}
+
+async function oracle(per: Per, now = Date.now()) {
+  const { from, to, start, end } = spanOf(per, now);
+  const watchBase = istMidnight(now, 29), signupBase = watchBase - 7 * DAY;
+  // The app cuts watches and app logins at the period's start (or the 30-day window, whichever is older); sign-ups
+  // reach 7 days before the period (the retention cohort).
+  const floor = Math.min(start, watchBase);
+  const signupFrom = Math.min(start - 7 * DAY, signupBase);
   const fs = db() as any;
   const [su, ca, ll] = await Promise.all([
     fs.collection('new_user_data').where('created', '>=', new Date(signupFrom)).get(),
-    fs.collection('content analytics').where('logdate', '>=', new Date(watchFrom)).get(),
-    fs.collection('loginlog').where('date', '>=', new Date(watchFrom)).get(),
+    fs.collection('content analytics').where('logdate', '>=', new Date(floor)).get(),
+    fs.collection('loginlog').where('date', '>=', new Date(floor)).get(),
   ]);
   const signups = su.docs.map((d: any) => ({ id: d.id, t: ms(d.get('created')), s: signupSurface(d.get('platform_name')) })).filter((x: any) => x.t !== null && x.t <= now);
   const phone = new Map<string, { t: number; os: 'android' | 'ios' }>();
@@ -187,7 +288,7 @@ async function oracle(period: 'today' | '7d', now = Date.now()) {
     return { pid, vid: (x.videoid ?? '').toString(), name: (x.videoname ?? '').toString(), sec: Number(x.totaltimespend) || 0,
       head: head(x.lastwatchedtime), run: Number(x.totalruntime) || 0, t, bucket };
   }).filter(Boolean) as any[];
-  const inP = (t: number) => t >= start && t <= now;
+  const inP = (t: number) => t >= start && t <= end;
 
   const cohort = signups.filter((s: any) => inP(s.t));
   const signupsBy = (sel: any[]) => {
@@ -195,6 +296,12 @@ async function oracle(period: 'today' | '7d', now = Date.now()) {
     sel.forEach(s => by[s.s ?? 'unknown']++);
     return by;
   };
+  // The Sign-ups chart's buckets: India hours from midnight up to now (Today), else India days.
+  const hourly = per === 'today';
+  const nBuckets = hourly ? Math.floor((now - start) / HOUR) + 1 : daysApart(from, to) + 1;
+  const buckets = new Array<number>(Math.max(1, nBuckets)).fill(0);
+  for (const s of cohort) buckets[Math.min(buckets.length - 1, Math.floor((s.t - start) / (hourly ? HOUR : DAY)))]++;
+
   const played = watches.filter(w => w.pid && w.sec > 0);
   const firstBy: Record<string, [number, number]> = { web: [0, 0], android: [0, 0], ios: [0, 0], tv: [0, 0], unknown: [0, 0] };
   let fNum = 0;
@@ -208,12 +315,13 @@ async function oracle(period: 'today' | '7d', now = Date.now()) {
   const secs = watchIn.reduce((a, w) => a + w.sec, 0);
   const perUsers: Record<string, Set<string>> = {}, perSecs: Record<string, number> = {};
   for (const w of watchIn) { (perUsers[w.bucket] ||= new Set()).add(w.pid); perSecs[w.bucket] = (perSecs[w.bucket] || 0) + w.sec; }
+  const avgOf = (s: Bucket) => (perUsers[s]?.size ? perSecs[s] / perUsers[s].size : null);
   const plays = watches.filter(w => w.sec > 0 && w.run > 0 && inP(w.t));
   const doneBy: Record<string, [number, number]> = { web: [0, 0], android: [0, 0], ios: [0, 0], tv: [0, 0], unknown: [0, 0] };
   for (const w of plays) { doneBy[w.bucket][1]++; if (w.head / w.run >= 0.9) doneBy[w.bucket][0]++; }
   const done = plays.filter(w => w.head / w.run >= 0.9).length;
 
-  const cStart = start - 7 * DAY, cEnd = now - 7 * DAY;
+  const cStart = start - 7 * DAY, cEnd = end - 7 * DAY;
   const rCohort = signups.filter((s: any) => s.t >= cStart && s.t <= cEnd);
   const retBy: Record<string, [number, number]> = { web: [0, 0], android: [0, 0], ios: [0, 0], tv: [0, 0], unknown: [0, 0] };
   let rNum = 0;
@@ -225,43 +333,98 @@ async function oracle(period: 'today' | '7d', now = Date.now()) {
   const video = (vid: string) => {
     const rows = watches.filter(w => w.vid === vid && w.sec > 0 && inP(w.t));
     const measured = rows.filter(w => w.run > 0);
+    const bySec: Record<string, number> = {};
+    rows.forEach(w => (bySec[w.bucket] = (bySec[w.bucket] || 0) + w.sec));
     return { seconds: rows.reduce((a, w) => a + w.sec, 0), plays: rows.length, viewers: new Set(rows.filter(w => w.pid).map(w => w.pid)).size,
-      completion: pct(measured.filter(w => w.head / w.run >= 0.9).length, measured.length) };
+      completion: pct(measured.filter(w => w.head / w.run >= 0.9).length, measured.length), bySec };
   };
+  const users1 = (n: number) => `${fmtCount(n)} ${n === 1 ? 'user' : 'users'}`;
   return {
+    from, to,
+    buckets,
     signups: { total: fmtCount(cohort.length), split: Object.fromEntries(SURFACES.map(s => [s, fmtCount(signupsBy(cohort)[s])])) },
-    first: cohort.length ? { total: fmtPct(pct(fNum, cohort.length)), split: Object.fromEntries(SURFACES.map(s => [s, firstBy[s][1] ? fmtPct(pct(firstBy[s][0], firstBy[s][1])) : '—'])) } : null,
+    first: cohort.length ? { total: fmtPct(pct(fNum, cohort.length)), raw: pct(fNum, cohort.length)!, split: Object.fromEntries(SURFACES.map(s => [s, firstBy[s][1] ? fmtPct(pct(firstBy[s][0], firstBy[s][1])) : '—'])) } : null,
     avg: users.size ? {
       total: fmtMin(secs / users.size), users: fmtCount(users.size), unknownUsers: perUsers['unknown']?.size || 0,
-      split: Object.fromEntries(SURFACES.map(s => [s, perUsers[s]?.size ? `${fmtMin(perSecs[s] / perUsers[s].size)} · ${fmtCount(perUsers[s].size)} users` : '—'])),
+      split: Object.fromEntries(SURFACES.map(s => [s, perUsers[s]?.size ? `${fmtMin(avgOf(s))} · ${users1(perUsers[s].size)}` : '—'])),
+      avgBy: Object.fromEntries(SURFACES.map(s => [s, avgOf(s)])) as Record<Surface, number | null>,
     } : null,
-    completion: plays.length ? { total: fmtPct(pct(done, plays.length)), plays: fmtCount(plays.length), split: Object.fromEntries(SURFACES.map(s => [s, doneBy[s][1] ? fmtPct(pct(doneBy[s][0], doneBy[s][1])) : '—'])) } : null,
-    retention: rCohort.length ? { total: fmtPct(pct(rNum, rCohort.length)), of: `${fmtCount(rNum)} of ${fmtCount(rCohort.length)}`, split: Object.fromEntries(SURFACES.map(s => [s, retBy[s][1] ? fmtPct(pct(retBy[s][0], retBy[s][1])) : '—'])) } : null,
+    completion: plays.length ? { total: fmtPct(pct(done, plays.length)), raw: pct(done, plays.length)!, plays: fmtCount(plays.length), split: Object.fromEntries(SURFACES.map(s => [s, doneBy[s][1] ? fmtPct(pct(doneBy[s][0], doneBy[s][1])) : '—'])) } : null,
+    retention: rCohort.length ? { total: fmtPct(pct(rNum, rCohort.length)), raw: pct(rNum, rCohort.length)!, of: `${fmtCount(rNum)} of ${fmtCount(rCohort.length)}`, split: Object.fromEntries(SURFACES.map(s => [s, retBy[s][1] ? fmtPct(pct(retBy[s][0], retBy[s][1])) : '—'])) } : null,
     video: (vid: string) => { const v = video(vid); return { ...v, watch: fmtHours(v.seconds), completionText: fmtPct(v.completion) }; },
   };
 }
+type Oracle = Awaited<ReturnType<typeof oracle>>;
 
-/** Installs oracle: N days ending on the newest day (before today) that has BOTH stores; TV apart. */
-function installsOracle(period: 'today' | '7d' | '30d') {
+/**
+ * Installs oracle: N days ending on the newest day (before today) that has BOTH stores; TV apart. A custom range that
+ * ends on or before that day is fully reported, so exactly its own days.
+ */
+function installsOracle(per: Per) {
   const now = Date.now();
-  const days = INSTALL_DAYS.map(([back, a, i, t]) => ({ back, a, i, t }));
-  const latest = Math.min(...days.filter(d => d.back > 0 && d.a !== null && d.i !== null).map(d => d.back));
-  const len = period === 'today' ? 1 : period === '7d' ? 7 : 30;
-  const inside = days.filter(d => d.back >= latest && d.back < latest + len);
+  const days = INSTALL_DAYS.map(([back, a, i, t]) => ({ date: istDate(now, back), back, a, i, t }));
+  const latest = istDate(now, Math.min(...days.filter(d => d.back > 0 && d.a !== null && d.i !== null).map(d => d.back)));
+  const chosen = spanOf(per, now);
+  const custom = typeof per === 'object';
+  const w = custom && chosen.to <= latest ? { from: chosen.from, to: chosen.to } : { from: addDay(latest, -daysApart(chosen.from, chosen.to)), to: latest };
+  const inside = days.filter(d => d.date >= w.from && d.date <= w.to);
   const sum = (f: (d: typeof days[number]) => number | null) => inside.reduce((n, d) => n + (f(d) ?? 0), 0);
   const android = sum(d => d.a), ios = sum(d => d.i), tv = sum(d => d.t);
-  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  const fmt = (back: number) => { const d = istDate(now, back); return `${+d.slice(8, 10)} ${MON[+d.slice(5, 7) - 1]}`; };
-  const from = latest + len - 1;
-  const range = len === 1 ? fmt(latest) : `${fmt(from)} – ${fmt(latest)}`;   // same year: true for these offsets except around 1 Jan
-  return { total: fmtCount(android + ios), android: fmtCount(android), ios: fmtCount(ios), tv: fmtCount(tv), range, crossesYear: istDate(now, from).slice(0, 4) !== istDate(now, latest).slice(0, 4) };
+  const shifted = w.to !== chosen.to;
+  const line = `Play Store + App Store · ${fmtRange(w.from, w.to)}${shifted ? (w.from === w.to ? ', the latest day both reported' : ', to the latest day both reported') : ''}`;
+  // the chart: one bar per day of the window (a day without a doc or a store is 0)
+  const bars: string[] = [];
+  for (let d = w.from; d <= w.to; d = addDay(d, 1)) {
+    const x = days.find(y => y.date === d);
+    bars.push(`${fmtDay(d)}: Android ${x?.a ?? 0} · iPhone ${x?.i ?? 0}`);
+  }
+  return { total: fmtCount(android + ios), android: fmtCount(android), ios: fmtCount(ios), tv: fmtCount(tv), line, bars };
 }
 
 // ─────────────────────────── page helpers ───────────────────────────
 
 const flat = (s: string | null) => (s ?? '').replace(/\s+/g, ' ').trim();
-const splitValue = (c: Locator, s: Surface) => c.getByTestId('ekd-split-cell').filter({ hasText: LABEL[s] }).getByTestId('ekd-split-value');
+const splitCell = (c: Locator, s: Surface) => c.getByTestId('ekd-split-cell').filter({ hasText: LABEL[s] });
+const splitValue = (c: Locator, s: Surface) => splitCell(c, s).getByTestId('ekd-split-value');
 const totalOf = async (c: Locator) => flat(await c.getByTestId('ekd-total').textContent()).replace(/\s/g, '');
+/** A platform value, or no chip at all when the oracle has nothing for it ('—'). */
+async function expectSplit(card: Locator, s: Surface, value: string, msg: string): Promise<void> {
+  if (value === '—') await expect(splitCell(card, s), `${msg}: no ${LABEL[s]} chip`).toHaveCount(0);
+  else await expect(splitValue(card, s), `${msg}: ${LABEL[s]}`).toHaveText(value);
+}
+/** What a card shows right now: 'loading' / 'failed' / 'empty' or its total (no spaces). */
+async function cardValue(card: Locator): Promise<string> {
+  if (await card.getByTestId('ekd-card-loading').count()) return 'loading';
+  if (await card.getByTestId('ekd-card-error').count()) return 'failed';
+  if (await card.getByTestId('ekd-card-empty').count()) return 'empty';
+  if (await card.getByTestId('ekd-total').count()) return flat(await card.getByTestId('ekd-total').first().textContent()).replace(/\s/g, '');
+  return '?';
+}
+const want = (total: string | null | undefined) => (total ? total.replace(/\s/g, '') : 'empty');
+
+/** Every number card equals the oracle `o` (and Installs equals `io`), waiting for any older read. */
+async function expectCards(page: Page, o: Oracle, io: ReturnType<typeof installsOracle>, tag: string): Promise<void> {
+  const card = (id: string) => page.getByTestId(id);
+  const T = { timeout: 90_000 };
+  await expect.poll(() => cardValue(card('ekd-card-signups')), { message: `${tag}: sign-ups`, ...T }).toBe(o.signups.total);
+  for (const s of ['web', 'android', 'ios'] as const) await expect(splitValue(card('ekd-card-signups'), s), `${tag}: sign-ups ${s}`).toHaveText(o.signups.split[s]);
+  await expect.poll(() => cardValue(card('ekd-card-firstvideo')), { message: `${tag}: first video within 24 h`, ...T }).toBe(want(o.first?.total));
+  await expect.poll(() => cardValue(card('ekd-card-avgwatch')), { message: `${tag}: avg watch time`, ...T }).toBe(want(o.avg?.total));
+  if (o.avg) await expect(card('ekd-card-avgwatch').getByTestId('ekd-extra'), `${tag}: active users`).toContainText(`${o.avg.users} active users`);
+  await expect.poll(() => cardValue(card('ekd-card-completion')), { message: `${tag}: completion`, ...T }).toBe(want(o.completion?.total));
+  await expect.poll(() => cardValue(card('ekd-card-retention')), { message: `${tag}: Day-7 retention`, ...T }).toBe(want(o.retention?.total));
+  if (o.retention) await expect(card('ekd-card-retention').getByTestId('ekd-what'), `${tag}: retention cohort`).toContainText(o.retention.of);
+  for (const [id, v] of [['ekd-card-firstvideo', o.first], ['ekd-card-completion', o.completion], ['ekd-card-retention', o.retention]] as const) {
+    if (v) for (const s of SURFACES) await expectSplit(card(id), s, v.split[s], `${tag}: ${id}`);
+  }
+  if (o.avg) for (const s of SURFACES) await expectSplit(card('ekd-card-avgwatch'), s, o.avg.split[s], `${tag}: avg watch`);
+  const ins = card('ekd-card-installs');
+  await expect.poll(() => cardValue(ins), { message: `${tag}: installs`, ...T }).toBe(io.total);
+  await expect(splitValue(ins, 'android'), `${tag}: installs Android`).toHaveText(io.android);
+  await expect(splitValue(ins, 'ios'), `${tag}: installs iPhone`).toHaveText(io.ios);
+  await expect(splitValue(ins, 'tv'), `${tag}: installs TV`).toHaveText(io.tv);
+  await expect(ins.getByTestId('ekd-what'), `${tag}: installs days`).toHaveText(io.line);
+}
 
 async function openKpis(page: Page): Promise<void> {
   await loginAsWshopAdmin(page);
@@ -272,19 +435,64 @@ async function waitReady(page: Page): Promise<void> {
   await expect(page.getByTestId('ekd-card-signups').getByTestId('ekd-total'), 'sign-ups has its number').toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId('ekd-card-avgwatch').getByTestId('ekd-total'), 'avg watch has its number').toBeVisible({ timeout: 90_000 });
   await expect(page.getByTestId('ekd-card-completion').getByTestId('ekd-total'), 'completion has its number').toBeVisible({ timeout: 90_000 });
+  await expect(page.getByTestId('ekd-card-installs').getByTestId('ekd-total'), 'installs has its number').toBeVisible({ timeout: 90_000 });
 }
 
-/** runQuery requests by collection: hold them, fail them or answer them empty. */
-const collectionOf = (route: Route): string => {
-  try { return JSON.parse(route.request().postData() || '{}')?.structuredQuery?.from?.[0]?.collectionId || ''; } catch { return ''; }
-};
-async function interceptRunQuery(page: Page, collection: string, mode: 'hold' | 'fail' | 'empty') {
+/** Open the Custom range popover, type From / To and Apply. */
+async function applyRange(page: Page, from: string, to: string): Promise<void> {
+  await page.getByTestId('ekd-period-custom').click();
+  await expect(page.getByTestId('ekd-range-pop')).toBeVisible();
+  await page.getByTestId('ekd-range-from').fill(from);
+  await page.getByTestId('ekd-range-to').fill(to);
+  await expect(page.getByTestId('ekd-range-apply')).toBeEnabled();
+  await page.getByTestId('ekd-range-apply').click();
+  await expect(page.getByTestId('ekd-range-pop')).toHaveCount(0);
+}
+
+/** The Sign-ups chart's points, read back from the SVG geometry (dot height against the 0 and top gridlines). */
+async function chartValues(chart: Locator): Promise<{ values: number[]; peak: string | null; markup: string }> {
+  return chart.evaluate((svg: Element) => {
+    const num = (e: Element | null | undefined, a: string) => Number(e?.getAttribute(a));
+    const grid = Array.from(svg.querySelectorAll('line'));
+    const ticks = Array.from(svg.querySelectorAll('text[text-anchor="end"]')).map(t => Number(t.textContent));
+    const y0 = num(grid[0], 'y1'), yTop = num(grid[grid.length - 1], 'y1'), top = ticks[ticks.length - 1];
+    const peak = svg.querySelector('[data-testid="ekd-signups-peak"]');
+    const dots = Array.from(svg.querySelectorAll('circle')).filter(c => !peak || !peak.contains(c));
+    return {
+      values: dots.map(c => Math.round(((y0 - num(c, 'cy')) / (y0 - yTop)) * top)),
+      peak: peak ? (peak.textContent || '').trim() : null,
+      markup: svg.outerHTML,
+    };
+  });
+}
+const dashOf = async (ring: Locator) => Number(((await ring.locator('circle').nth(1).getAttribute('stroke-dasharray')) || '').split(' ')[0]);
+
+/** runQuery requests: which collection and which date span (timestamps for the date fields, strings for installs). */
+interface Q { collection: string; from?: string; to?: string; }
+function parseQuery(body: string | null): Q {
+  try {
+    const sq = JSON.parse(body || '{}')?.structuredQuery || {};
+    const w = sq.where || {};
+    const filters: any[] = w.compositeFilter ? w.compositeFilter.filters : w.fieldFilter ? [w] : [];
+    const val = (f: any) => { const v = f?.fieldFilter?.value || {}; return v.timestampValue ?? v.stringValue; };
+    return {
+      collection: sq.from?.[0]?.collectionId || '',
+      from: val(filters.find(f => f?.fieldFilter?.op === 'GREATER_THAN_OR_EQUAL')),
+      to: val(filters.find(f => f?.fieldFilter?.op === 'LESS_THAN')),
+    };
+  } catch { return { collection: '' }; }
+}
+const isRunQuery = (method: string, url: string) => method === 'POST' && url.includes('documents:runQuery');
+
+/** runQuery requests by collection (and optionally by span): hold them, fail them or answer them empty. */
+async function interceptRunQuery(page: Page, collection: string, mode: 'hold' | 'fail' | 'empty', match: (q: Q) => boolean = () => true) {
   let open!: () => void;
   const gate = new Promise<void>(r => { open = r; });
   let seen = 0;
   const pattern = '**/documents:runQuery**';
   const handler = async (route: Route) => {
-    if (route.request().method() !== 'POST' || collectionOf(route) !== collection) return route.fallback();
+    const q = parseQuery(route.request().postData());
+    if (route.request().method() !== 'POST' || q.collection !== collection || !match(q)) return route.fallback();
     seen++;
     if (mode === 'fail') return route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"message":"test"}}' });
     if (mode === 'empty') return route.fulfill({ status: 200, contentType: 'application/json', body: '[{"readTime":"2026-01-01T00:00:00Z"}]' });
@@ -294,6 +502,23 @@ async function interceptRunQuery(page: Page, collection: string, mode: 'hold' | 
   await page.route(pattern, handler);
   return { seen: () => seen, release: () => open(), dispose: () => page.unroute(pattern, handler) };
 }
+
+/** EKD_SHOTS_DIR only: the whole dashboard in one picture (the app shell scrolls an inner box, so the window is made tall enough). */
+async function shoot(page: Page, file: string): Promise<void> {
+  if (!SHOTS) return;
+  const size = page.viewportSize() || { width: 1440, height: 900 };
+  const h = await page.getByTestId('ekd-page').evaluate(e => Math.ceil(e.getBoundingClientRect().top + window.scrollY + e.scrollHeight + 40));
+  await page.setViewportSize({ width: size.width, height: Math.max(size.height, h) });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SHOTS}/${file}`, fullPage: true });
+  await page.setViewportSize(size);
+}
+
+/** No sideways scroll on the page or inside the dashboard. */
+const noSidewaysScroll = (page: Page) => page.evaluate(() => {
+  const d = document.documentElement, p = document.querySelector('[data-testid="ekd-page"]') as HTMLElement | null;
+  return d.scrollWidth <= d.clientWidth + 1 && (!p || p.scrollWidth <= p.clientWidth + 1);
+});
 
 // ─────────────────────────── the cases ───────────────────────────
 
@@ -316,27 +541,33 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     await openKpis(page);
     await expect(page.getByTestId('ekd-period-7d'), 'EKD-01: opens on Last 7 days').toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('ekd-period-30d')).toHaveAttribute('aria-selected', 'false');
+    await expect(page.getByTestId('ekd-period-custom')).toHaveAttribute('aria-selected', 'false');
+    const now = Date.now();
+    await expect(page.getByTestId('ekd-range-line'), 'EKD-01: the header names the days').toHaveText(`${fmtTitle(istDate(now, 6), istDate(now, 0))} · India time`);
     await waitReady(page);
     await expect(page.getByTestId('ekd-updated')).toContainText('Updated');
     await page.getByTestId('ekd-period-today').click();
     await expect(page.getByTestId('ekd-period-today')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('ekd-range-line'), 'EKD-01: Today is one day').toHaveText(`${fmtDay(istDate(now, 0), true)} · India time`);
     const o = await oracle('today');
 
     const su = page.getByTestId('ekd-card-signups');
     expect(await totalOf(su), 'EKD-01: sign-ups today').toBe(o.signups.total);
-    for (const s of SURFACES) await expect(splitValue(su, s), `EKD-01: sign-ups ${s}`).toHaveText(o.signups.split[s]);
-    await expect(su.getByTestId('ekd-what')).toContainText('today');
+    for (const s of ['web', 'android', 'ios'] as const) await expect(splitValue(su, s), `EKD-01: sign-ups ${s}`).toHaveText(o.signups.split[s]);
+    // TV is listed only when someone signed up on TV.
+    await expectSplit(su, 'tv', o.signups.split.tv === '0' ? '—' : o.signups.split.tv, 'EKD-01: sign-ups');
+    await expect(su.getByTestId('ekd-what')).toHaveText('new accounts');
 
     const fv = page.getByTestId('ekd-card-firstvideo');
     expect(o.first, 'EKD-01 precondition: there are sign-ups today').not.toBeNull();
     expect(await totalOf(fv), 'EKD-01: first video within 24 h').toBe(o.first!.total);
-    for (const s of SURFACES) await expect(splitValue(fv, s), `EKD-01: first video ${s}`).toHaveText(o.first!.split[s]);
+    for (const s of SURFACES) await expectSplit(fv, s, o.first!.split[s], 'EKD-01: first video');
 
     const aw = page.getByTestId('ekd-card-avgwatch');
     expect(o.avg, 'EKD-01 precondition: someone watched today').not.toBeNull();
     expect(await totalOf(aw), 'EKD-01: avg watch time').toBe(o.avg!.total.replace(/\s/g, ''));
     await expect(aw.getByTestId('ekd-extra'), 'EKD-01: active users').toContainText(`${o.avg!.users} active users`);
-    for (const s of SURFACES) await expect(splitValue(aw, s), `EKD-01: avg watch ${s}`).toHaveText(o.avg!.split[s]);
+    for (const s of SURFACES) await expectSplit(aw, s, o.avg!.split[s], 'EKD-01: avg watch');
     // [NEGATIVE CONTROL] the app watcher whose only login is a website login: phone not known.
     expect(o.avg!.unknownUsers, 'EKD-01 oracle: at least the seeded unknown-phone watcher').toBeGreaterThanOrEqual(1);
     await expect(aw.getByTestId('ekd-unknown'), 'EKD-01: the unknown phone is said, not guessed').toContainText('phone not known');
@@ -344,11 +575,11 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     const co = page.getByTestId('ekd-card-completion');
     expect(await totalOf(co), 'EKD-01: completion').toBe(o.completion!.total);
     await expect(co.getByTestId('ekd-what')).toContainText(`of ${o.completion!.plays} plays reached 90%`);
-    for (const s of SURFACES) await expect(splitValue(co, s), `EKD-01: completion ${s}`).toHaveText(o.completion!.split[s]);
+    for (const s of SURFACES) await expectSplit(co, s, o.completion!.split[s], 'EKD-01: completion');
 
     await expect(page.getByTestId('ekd-card-installs').getByTestId('ekd-total'), 'EKD-01: installs has its number (EKD-06 checks it)').toBeVisible();
     await expect(page.getByTestId('ekd-card-installs'), 'EKD-01: installs is no longer coming soon').not.toContainText('Coming soon');
-    await expect(page.getByTestId('ekd-card-cities'), 'EKD-01: top cities is coming soon').toContainText('Coming soon');
+    await expect(page.getByTestId('ekd-page'), 'EKD-01: Top cities was removed (2026-12-09)').not.toContainText('Top cities');
     await expect(page.getByTestId('ekd-notes'), 'EKD-01: how it is counted').toContainText('phone not known');
   });
 
@@ -362,7 +593,7 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     expect(o.retention, 'EKD-02 precondition: a cohort a week before the period').not.toBeNull();
     expect(await totalOf(re), 'EKD-02: Day-7 retention').toBe(o.retention!.total);
     await expect(re.getByTestId('ekd-what')).toContainText(o.retention!.of);
-    for (const s of SURFACES) await expect(splitValue(re, s), `EKD-02: retention ${s}`).toHaveText(o.retention!.split[s]);
+    for (const s of SURFACES) await expectSplit(re, s, o.retention!.split[s], 'EKD-02: retention');
 
     const top = page.getByTestId('ekd-top-videos');
     await page.getByTestId('ekd-top-by-watch').click();
@@ -440,6 +671,11 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
       await expect(page.getByTestId('ekd-card-retention').getByTestId('ekd-card-empty')).toContainText('Nobody signed up in the week before this period');
       await expect(page.getByTestId('ekd-top-empty')).toContainText('No videos were watched in this period yet');
       await expect(page.locator('[data-testid="ekd-page"]'), 'EKD-05: never NaN').not.toContainText('NaN');
+      // An all-zero chart is still drawn, flat on the baseline, with nothing marked as the peak.
+      const g = await chartValues(page.getByTestId('ekd-signups-chart'));
+      expect(g.values, 'EKD-05: seven zero points').toEqual([0, 0, 0, 0, 0, 0, 0]);
+      expect(g.peak, 'EKD-05: no peak when nobody signed up').toBeNull();
+      expect(g.markup, 'EKD-05: no NaN in the chart').not.toContain('NaN');
     } finally {
       await noWatch.dispose();
       await noSignups.dispose();
@@ -462,8 +698,9 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
       await expect(splitValue(ins, 'android'), `EKD-06 ${period}: Android`).toHaveText(o.android);
       await expect(splitValue(ins, 'ios'), `EKD-06 ${period}: iPhone`).toHaveText(o.ios);
       await expect(splitValue(ins, 'tv'), `EKD-06 ${period}: TV, its own number`).toHaveText(o.tv);
-      await expect(splitValue(ins, 'web'), `EKD-06 ${period}: no website installs`).toHaveText('—');
-      if (!o.crossesYear) await expect(ins.getByTestId('ekd-what'), `EKD-06 ${period}: the days it covers`).toHaveText(`Android + iPhone · ${o.range}`);
+      await expect(splitCell(ins, 'tv'), `EKD-06 ${period}: TV is not in the total`).toContainText('not in total');
+      await expect(splitCell(ins, 'web'), `EKD-06 ${period}: no website installs`).toHaveCount(0);
+      await expect(ins.getByTestId('ekd-what'), `EKD-06 ${period}: the days it covers`).toHaveText(o.line);
     }
     // [NEGATIVE CONTROLS] today's doc (50+50), the App-Store-only days and the day 40 back never reach the total.
     expect(installsOracle('30d').total, 'EKD-06 oracle sanity: 30 days excludes today and day 40').toBe(fmtCount(9 + 2 + 6 + 4 + 4 + 4 + 9 + 8 + 9 + 8 + 5 + 6 + 8 + 7 + 3 + 2));
@@ -497,9 +734,378 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     try {
       await page.getByTestId('ekd-refresh').click();
       await expect(page.getByTestId('ekd-card-installs').getByTestId('ekd-card-empty'), 'EKD-07: no store numbers yet').toContainText('No store numbers yet', { timeout: 60_000 });
+      await expect(page.getByTestId('ekd-installs-chart'), 'EKD-07: no chart without numbers').toHaveCount(0);
       await expect(page.locator('[data-testid="ekd-page"]'), 'EKD-07: never NaN').not.toContainText('NaN');
     } finally {
       await none.dispose();
     }
+  });
+
+  test('EKD-08 Charts: sign-ups points are the oracle buckets and add up to the card, the peak is marked; installs bars add up', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openKpis(page);
+    await waitReady(page);
+    await expect(page.getByTestId('ekd-top-row').first()).toBeVisible({ timeout: 60_000 });
+    const o7 = await oracle('7d');
+
+    // Sign-ups, Last 7 days: one point per day, each the oracle's count, adding up to the card.
+    const chart = page.getByTestId('ekd-signups-chart');
+    await expect(chart, 'EKD-08: the sign-ups chart is drawn').toBeVisible();
+    const g7 = await chartValues(chart);
+    expect(g7.values, 'EKD-08: one point per day, each the oracle\'s sign-ups that day').toEqual(o7.buckets);
+    expect(String(g7.values.reduce((a, b) => a + b, 0)), 'EKD-08: the points add up to the card').toBe(await totalOf(page.getByTestId('ekd-card-signups')));
+    expect(g7.markup, 'EKD-08: no NaN in the sign-ups chart').not.toContain('NaN');
+    const max7 = Math.max(...o7.buckets);
+    if (max7 > 0) await expect(chart.getByTestId('ekd-signups-peak'), 'EKD-08: the peak day is marked with its count').toHaveText(String(max7));
+    else await expect(chart.getByTestId('ekd-signups-peak')).toHaveCount(0);
+
+    // Installs: one stacked bar per day of the installs window; Android / iPhone per day add up to the card.
+    const io = installsOracle('7d');
+    const bars = page.getByTestId('ekd-installs-chart');
+    await expect(bars, 'EKD-08: the installs chart is drawn').toBeVisible();
+    const titles = (await bars.locator('title').allTextContents()).map(t => flat(t));
+    expect(titles, 'EKD-08: one bar per day of the window, Android / iPhone per day').toEqual(io.bars);
+    const per = (re: RegExp) => titles.reduce((n, t) => n + Number(re.exec(t)?.[1] || 0), 0);
+    expect(fmtCount(per(/Android (\d+)/)), 'EKD-08: the Android bars add up to the card').toBe(io.android);
+    expect(fmtCount(per(/iPhone (\d+)/)), 'EKD-08: the iPhone bars add up to the card').toBe(io.ios);
+    expect(await bars.evaluate(e => e.outerHTML), 'EKD-08: no NaN in the installs chart').not.toContain('NaN');
+
+    // The layout holds at 1440, 1280 and 1024 wide: no sideways scroll, no NaN.
+    await shoot(page, 'built-full.png');
+    for (const width of [1440, 1280, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect.poll(() => noSidewaysScroll(page), { message: `EKD-08: no sideways scroll at ${width}` }).toBe(true);
+      await expect(page.getByTestId('ekd-page'), `EKD-08: never NaN at ${width}`).not.toContainText('NaN');
+      expect((await chartValues(chart)).values, `EKD-08: the chart redraws at ${width} with the same points`).toEqual(o7.buckets);
+    }
+    await shoot(page, 'built-1024.png');
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Today: one point per India hour from midnight up to now.
+    await page.getByTestId('ekd-period-today').click();
+    const ot = await oracle('today');
+    const gt = await chartValues(chart);
+    expect(gt.values.length, 'EKD-08: Today has one point per hour so far').toBeGreaterThanOrEqual(ot.buckets.length - 1);
+    expect(gt.values.length).toBeLessThanOrEqual(ot.buckets.length);
+    expect(gt.values, 'EKD-08: each hour is the oracle\'s sign-ups that hour').toEqual(ot.buckets.slice(0, gt.values.length));
+    expect(String(gt.values.reduce((a, b) => a + b, 0)), 'EKD-08: Today\'s points add up to the card').toBe(await totalOf(page.getByTestId('ekd-card-signups')));
+    expect(gt.markup).not.toContain('NaN');
+    // Installs for Today: the one latest day both stores reported, one bar.
+    expect((await bars.locator('title').allTextContents()).map(t => flat(t)), 'EKD-08: Today = one bar').toEqual(installsOracle('today').bars);
+  });
+
+  test('EKD-09 Ring cards, avg-watch bars, Top videos rows and the folded notes', async ({ page }) => {
+    await openKpis(page);
+    await waitReady(page);
+    const o = await oracle('7d');
+    const C = 2 * Math.PI * 48;
+
+    // Ring cards: the % in the centre, the ring filled to it, one chip per platform with a value.
+    for (const [id, v] of [['ekd-card-firstvideo', o.first], ['ekd-card-completion', o.completion], ['ekd-card-retention', o.retention]] as const) {
+      const card = page.getByTestId(id);
+      expect(v, `EKD-09 precondition: ${id} has a number in Last 7 days`).not.toBeNull();
+      await expect(card.getByTestId('ekd-ring'), `EKD-09: ${id} draws one ring`).toHaveCount(1);
+      expect(await totalOf(card), `EKD-09: ${id} shows the % in the ring`).toBe(v!.total);
+      expect(await dashOf(card.getByTestId('ekd-ring')), `EKD-09: ${id} ring filled to ${v!.total}`).toBeCloseTo((v!.raw / 100) * C, 0);
+      for (const s of SURFACES) await expectSplit(card, s, v!.split[s], `EKD-09: ${id} chips`);
+    }
+
+    // Avg watch: one bar per platform with watchers; the longest average fills the track to 90%, the rest in proportion.
+    const aw = page.getByTestId('ekd-card-avgwatch');
+    const shown = SURFACES.filter(s => o.avg!.avgBy[s] !== null);
+    await expect(aw.getByTestId('ekd-watch-bar'), 'EKD-09: one bar per platform with watchers').toHaveCount(shown.length);
+    const topAvg = Math.max(...shown.map(s => o.avg!.avgBy[s]!));
+    for (const s of shown) {
+      const width = await splitCell(aw, s).getByTestId('ekd-watch-bar').evaluate(e => parseFloat((e.firstElementChild as HTMLElement).style.width));
+      expect(width, `EKD-09: the ${s} bar is in proportion`).toBeCloseTo((o.avg!.avgBy[s]! / topAvg) * 90, 1);
+    }
+
+    // Top videos: rank badges (top 3 gold), a play tile per row, the watch-time bar split by platform, a mini ring.
+    const rows = page.getByTestId('ekd-top-videos').getByTestId('ekd-top-row');
+    const n = await rows.count();
+    expect(n, 'EKD-09 precondition: several videos were watched').toBeGreaterThanOrEqual(4);
+    expect(await page.getByTestId('ekd-top-rank').allTextContents(), 'EKD-09: ranks 1..n').toEqual(Array.from({ length: n }, (_, i) => String(i + 1)));
+    for (let i = 0; i < n; i++) {
+      const rank = rows.nth(i).getByTestId('ekd-top-rank');
+      if (i < 3) await expect(rank, `EKD-09: #${i + 1} is gold`).toHaveClass(/kpi-rank--gold/);
+      else await expect(rank, `EKD-09: #${i + 1} is not gold`).not.toHaveClass(/kpi-rank--gold/);
+    }
+    await expect(page.getByTestId('ekd-top-thumb'), 'EKD-09: a play tile per row').toHaveCount(n);
+    const first = rows.first();
+    const tv = o.video(V.top.id);
+    await expect(first.getByTestId('ekd-top-name')).toHaveText(V.top.name);
+    const segs = first.getByTestId('ekd-top-split').locator('span[class*="kpi-c-"]');
+    await expect(segs, 'EKD-09: the #1 watch-time bar has one piece per platform it was played on').toHaveCount(Object.keys(tv.bySec).length);
+    const widths = await segs.evaluateAll(els => els.map(e => parseFloat((e as HTMLElement).style.width)));
+    expect(widths.reduce((a, b) => a + b, 0), 'EKD-09: the #1 bar is full length').toBeCloseTo(100, 0);
+    expect(await dashOf(first.getByTestId('ekd-top-ring')), 'EKD-09: the mini ring is filled to the completion').toBeCloseTo(((tv.completion ?? 0) / 100) * 2 * Math.PI * 14, 0);
+
+    // A 0% ring draws no arc (a round line cap would leave a dot): the Unknown Phone video, 0 of 2 plays finished.
+    expect(o.video(V.unk.id).completion, 'EKD-09 precondition: the seeded 0% video').toBe(0);
+    const zeroRow = rows.filter({ has: page.getByTestId('ekd-top-name').filter({ hasText: V.unk.name }) });
+    await expect(zeroRow.getByTestId('ekd-top-completion')).toHaveText('0%');
+    await expect(zeroRow.getByTestId('ekd-top-ring').locator('circle').nth(1), 'EKD-09: a 0% mini ring has no arc').toBeHidden();
+    await expect(first.getByTestId('ekd-top-ring').locator('circle').nth(1), 'EKD-09: a 33% mini ring has its arc').toBeVisible();
+
+    // "How these are counted" is folded until opened.
+    const notes = page.getByTestId('ekd-notes');
+    expect(await notes.evaluate(e => (e as HTMLDetailsElement).open), 'EKD-09: the notes start folded').toBe(false);
+    await page.getByTestId('ekd-notes-toggle').click();
+    expect(await notes.evaluate(e => (e as HTMLDetailsElement).open), 'EKD-09: the toggle opens them').toBe(true);
+    await expect(notes.getByText('phone not known').first(), 'EKD-09: and the list shows').toBeVisible();
+  });
+
+  test('EKD-10 Custom range: quick picks fill From / To; Last month applies and every card equals the oracle for those days', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openKpis(page);
+    await waitReady(page);
+    const now = Date.now();
+    const today = istDate(now, 0), earliest = earliestOf(today), lm = lastMonthOf(today);
+    const btn = page.getByTestId('ekd-period-custom');
+    await expect(btn).toHaveText('Custom range');
+    await expect(btn).toHaveAttribute('aria-expanded', 'false');
+    await btn.click();
+    await expect(page.getByTestId('ekd-range-pop'), 'EKD-10: the popover opens').toBeVisible();
+    await expect(btn).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByTestId('ekd-range-earliest'), 'EKD-10: the allowed span is named').toHaveText(`Earliest ${fmtDay(earliest, true)} · latest today`);
+    // The draft starts from the current period (Last 7 days).
+    await expect(page.getByTestId('ekd-range-from')).toHaveValue(istDate(now, 6));
+    await expect(page.getByTestId('ekd-range-to')).toHaveValue(today);
+    // The quick picks fill From / To.
+    const picks: Array<[string, string, string]> = [
+      ['ekd-range-quick-14d', addDay(today, -13), today],
+      ['ekd-range-quick-month', `${today.slice(0, 8)}01`, today],
+      ['ekd-range-quick-3m', earliest, today],
+      ['ekd-range-quick-lastmonth', lm.from, lm.to],
+    ];
+    for (const [id, from, to] of picks) {
+      if (id === 'ekd-range-quick-14d') await page.getByTestId('ekd-range-quick-14d').click();
+      if (id === 'ekd-range-quick-month') await page.getByTestId('ekd-range-quick-month').click();
+      if (id === 'ekd-range-quick-3m') await page.getByTestId('ekd-range-quick-3m').click();
+      if (id === 'ekd-range-quick-lastmonth') await page.getByTestId('ekd-range-quick-lastmonth').click();
+      await expect(page.getByTestId('ekd-range-from'), `EKD-10: ${id} → From`).toHaveValue(from);
+      await expect(page.getByTestId('ekd-range-to'), `EKD-10: ${id} → To`).toHaveValue(to);
+      await expect(page.getByTestId(id), `EKD-10: ${id} is the pressed pick`).toHaveAttribute('aria-pressed', 'true');
+    }
+    await expect(page.getByTestId('ekd-range-quick-14d')).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('ekd-range-error')).toHaveCount(0);
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/built-range.png` });
+
+    await page.getByTestId('ekd-range-apply').click();
+    await expect(page.getByTestId('ekd-range-pop'), 'EKD-10: Apply closes it').toHaveCount(0);
+    await expect(btn, 'EKD-10: the button shows the range').toHaveText(fmtRange(lm.from, lm.to));
+    await expect(btn).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('ekd-period-7d'), 'EKD-10: Last 7 days is no longer selected').toHaveAttribute('aria-selected', 'false');
+    await expect(page.getByTestId('ekd-range-line'), 'EKD-10: the header shows the range').toHaveText(`${fmtTitle(lm.from, lm.to)} · India time`);
+    await expect(btn, 'EKD-10: focus returns to the button').toBeFocused();
+
+    const o = await oracle(lm);
+    expect(o.first, 'EKD-10 precondition: the seeded last-month sign-up').not.toBeNull();
+    await expectCards(page, o, installsOracle(lm), 'EKD-10 last month');
+    // The chart follows the range: one point per day of last month.
+    const g = await chartValues(page.getByTestId('ekd-signups-chart'));
+    expect(g.values.length, 'EKD-10: one point per day of the month (no dots past 31, but never more)').toBeLessThanOrEqual(31);
+    if (g.values.length) expect(g.values, 'EKD-10: the points are last month\'s sign-ups per day').toEqual(o.buckets);
+    expect(g.markup).not.toContain('NaN');
+    await expect(page.getByTestId('ekd-page'), 'EKD-10: never NaN').not.toContainText('NaN');
+  });
+
+  test('EKD-11 Custom range calendar: two clicks (swapped when earlier), only allowed days, the earliest-day guard; Esc / Cancel / outside close', async ({ page }) => {
+    await openKpis(page);
+    await waitReady(page);
+    const now = Date.now();
+    const today = istDate(now, 0), earliest = earliestOf(today);
+    const line7 = `${fmtTitle(istDate(now, 6), today)} · India time`;
+    const btn = page.getByTestId('ekd-period-custom');
+    const day = (d: string) => page.getByTestId('ekd-cal-day').and(page.locator(`[data-day="${d}"]`));
+    const from = page.getByTestId('ekd-range-from'), to = page.getByTestId('ekd-range-to'), apply = page.getByTestId('ekd-range-apply');
+    /** Every day shown can be picked exactly when it lies between the earliest day and today. */
+    const checkDays = async (msg: string) => {
+      const days = await page.getByTestId('ekd-cal-day').evaluateAll(els => els.map(e => ({ day: e.getAttribute('data-day') || '', off: (e as HTMLButtonElement).disabled })));
+      expect(days.length, `${msg}: two months of days`).toBeGreaterThanOrEqual(56);
+      for (const d of days) expect(d.off, `${msg}: ${d.day} ${d.off ? 'disabled' : 'enabled'}`).toBe(d.day < earliest || d.day > today);
+    };
+
+    await btn.click();
+    await expect(page.getByTestId('ekd-range-pop')).toBeVisible();
+    // Two months: last month and this one; nothing after this month.
+    const prevMonthDay = `${lastMonthOf(today).from}`;
+    await expect(page.getByTestId('ekd-cal-month'), 'EKD-11: last month and this month').toHaveText([monthTitle(prevMonthDay), monthTitle(today)]);
+    await expect(page.getByTestId('ekd-cal-next'), 'EKD-11: no month after this one').toBeDisabled();
+    await expect(page.getByTestId('ekd-cal-prev')).toBeEnabled();
+    await checkDays('EKD-11 this view');
+    await expect(day(today), 'EKD-11: today is marked').toHaveAttribute('aria-current', 'date');
+
+    // First click = From, second (an earlier day) = To after swapping.
+    const late = addDay(today, -3), early = addDay(today, -5);
+    await day(late).click();
+    await expect(from, 'EKD-11: the first click sets From').toHaveValue(late);
+    await expect(to, 'EKD-11: … and clears To').toHaveValue('');
+    await expect(apply, 'EKD-11: no To yet → Apply disabled').toBeDisabled();
+    await day(early).click();
+    await expect(from, 'EKD-11: an earlier second click becomes From').toHaveValue(early);
+    await expect(to, 'EKD-11: … and the first click becomes To').toHaveValue(late);
+    await expect(apply).toBeEnabled();
+    for (const d of [early, addDay(today, -4), late]) await expect(day(d).locator('..'), `EKD-11: ${d} is in the selected range`).toHaveAttribute('aria-selected', 'true');
+    await expect(day(addDay(today, -6)).locator('..'), 'EKD-11: the day before From is not').toHaveAttribute('aria-selected', 'false');
+
+    // A disabled day (after today here, if this month has one) can't be picked.
+    const off = page.getByTestId('ekd-cal-day').and(page.locator('[disabled]'));
+    if (await off.count()) {
+      await off.first().click({ force: true });
+      await expect(from, 'EKD-11: a disabled day changes nothing').toHaveValue(early);
+      await expect(to).toHaveValue(late);
+    }
+    // Back to the earliest month: the days before the earliest day are disabled, the earliest day itself is not.
+    const monthNo = (d: string) => +d.slice(0, 4) * 12 + +d.slice(5, 7) - 1;
+    for (let m = monthNo(today) - 2; m >= monthNo(earliest); m--) {
+      await page.getByTestId('ekd-cal-prev').click();
+      const shown = `${Math.floor(m / 12)}-${pad2((m % 12) + 1)}-01`;
+      await expect(page.getByTestId('ekd-cal-month').first(), `EKD-11: Previous month → ${monthTitle(shown)}`).toHaveText(monthTitle(shown));
+    }
+    await expect(page.getByTestId('ekd-cal-prev'), 'EKD-11: no month before the earliest one').toBeDisabled();
+    await expect(page.getByTestId('ekd-cal-next')).toBeEnabled();
+    await expect(page.getByTestId('ekd-cal-month').first(), 'EKD-11: the first month is the earliest day\'s').toHaveText(monthTitle(earliest));
+    await checkDays('EKD-11 earliest view');
+    await expect(day(earliest)).toBeEnabled();
+    if (earliest.slice(8) !== '01') {
+      await expect(day(addDay(earliest, -1)), 'EKD-11: the day before the earliest is disabled').toBeDisabled();
+      await day(addDay(earliest, -1)).click({ force: true });
+      await expect(from, 'EKD-11: … and picking it changes nothing').toHaveValue(early);
+    }
+
+    // A start before the earliest day: the field goes red, the error line, Apply disabled.
+    await from.fill(addDay(earliest, -1));
+    await expect(page.getByTestId('ekd-range-error'), 'EKD-11: the error names the earliest day').toHaveText(`Pick a start on or after ${fmtDay(earliest, true)}.`);
+    await expect(from).toHaveAttribute('aria-invalid', 'true');
+    await expect(apply, 'EKD-11: Apply disabled').toBeDisabled();
+    await from.fill(earliest);
+    await expect(page.getByTestId('ekd-range-error'), 'EKD-11: the earliest day itself is fine').toHaveCount(0);
+    await expect(apply).toBeEnabled();
+    // From after To: Apply disabled, no new sentence.
+    await from.fill(today);
+    await to.fill(addDay(today, -1));
+    await expect(apply, 'EKD-11: From after To → Apply disabled').toBeDisabled();
+    await expect(page.getByTestId('ekd-range-error')).toHaveCount(0);
+
+    // Esc closes without changing the period, and focus returns to the button.
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('ekd-range-pop'), 'EKD-11: Esc closes it').toHaveCount(0);
+    await expect(btn).toBeFocused();
+    await expect(page.getByTestId('ekd-period-7d'), 'EKD-11: Esc keeps Last 7 days').toHaveAttribute('aria-selected', 'true');
+    await expect(btn).toHaveText('Custom range');
+    await expect(page.getByTestId('ekd-range-line')).toHaveText(line7);
+    // Cancel: the same.
+    await btn.click();
+    await page.getByTestId('ekd-range-quick-14d').click();
+    await page.getByTestId('ekd-range-cancel').click();
+    await expect(page.getByTestId('ekd-range-pop'), 'EKD-11: Cancel closes it').toHaveCount(0);
+    await expect(btn).toBeFocused();
+    await expect(page.getByTestId('ekd-period-7d'), 'EKD-11: Cancel keeps Last 7 days').toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('ekd-range-line')).toHaveText(line7);
+    // An outside click: the same.
+    await btn.click();
+    await page.getByTestId('ekd-range-quick-3m').click();
+    await page.getByRole('heading', { name: 'EiFlix KPIs', exact: true }).click();
+    await expect(page.getByTestId('ekd-range-pop'), 'EKD-11: an outside click closes it').toHaveCount(0);
+    await expect(page.getByTestId('ekd-period-7d')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('ekd-range-line')).toHaveText(line7);
+  });
+
+  test('EKD-12 an older range reads only the missing days, once; its numbers equal the oracle', async ({ page }) => {
+    const reads: Q[] = [];
+    page.on('request', r => { if (isRunQuery(r.method(), r.url())) reads.push(parseQuery(r.postData())); });
+    await openKpis(page);
+    await waitReady(page);
+    const now = Date.now();
+    const { from, to } = oldRange(now);
+    const watchBase = istMidnight(now, 29), signupBase = watchBase - 7 * DAY;
+    const base = reads.length;
+    expect(base, 'EKD-12 precondition: the open-time reads were seen').toBeGreaterThan(0);
+
+    await applyRange(page, from, to);
+    await expect(page.getByTestId('ekd-period-custom')).toHaveText(fmtRange(from, to));
+    await expect(page.getByTestId('ekd-range-line')).toHaveText(`${fmtTitle(from, to)} · India time`);
+    const o = await oracle({ from, to });
+    // [PRECONDITIONS] the seeded older world is what the cards must show.
+    expect(o.signups.total, 'EKD-12 precondition: the two seeded sign-ups in the range').not.toBe('0');
+    expect(o.first && o.avg && o.completion && o.retention, 'EKD-12 precondition: every card has a number in the range').toBeTruthy();
+    const io = installsOracle({ from, to });
+    expect(io.total, 'EKD-12 precondition: the seeded store days 62 and 65 back').toBe(fmtCount(7 + 3 + 4 + 6));
+    await expectCards(page, o, io, 'EKD-12 older range');
+    expect(io.line, 'EKD-12: a fully reported range is exactly its own days').toBe(`Play Store + App Store · ${fmtRange(from, to)}`);
+    // The Android watcher's phone is named by an app login inside the range — read only for this range.
+    if (o.avg!.unknownUsers === 0) await expect(page.getByTestId('ekd-card-avgwatch').getByTestId('ekd-unknown'), 'EKD-12: the phone comes from the older login read').toHaveCount(0);
+    await expect(splitValue(page.getByTestId('ekd-card-avgwatch'), 'android'), 'EKD-12: the seeded Android watcher is on Android').toHaveText(o.avg!.split.android);
+
+    // Exactly the missing days, per collection: nothing the open-time read already has.
+    const older = reads.slice(base);
+    const of = (c: string) => older.filter(q => q.collection === c);
+    const t = (s?: string) => (s ? Date.parse(s) : NaN);
+    const span = (c: string) => ({ from: Math.min(...of(c).map(q => t(q.from))), to: Math.max(...of(c).map(q => t(q.to))) });
+    const startMs = dayStart(from), endMs = dayStart(addDay(to, 1));
+    expect(of('content analytics').length, 'EKD-12: watches read once more').toBeGreaterThan(0);
+    expect(span('content analytics'), 'EKD-12: watches — the range plus the 7 days retention looks ahead').toEqual({ from: startMs, to: endMs + 7 * DAY });
+    expect(span('new_user_data'), 'EKD-12: sign-ups — the range plus its retention cohort (7 days before)').toEqual({ from: startMs - 7 * DAY, to: endMs });
+    expect(span('loginlog'), 'EKD-12: app logins — from the range up to where the open-time read starts').toEqual({ from: startMs, to: watchBase });
+    expect(of('eiflixinstalls').map(q => [q.from, q.to]), 'EKD-12: store days — the range up to the open-time read (40 days back)').toEqual([[from, istDate(now, 40)]]);
+    for (const q of older.filter(x => ['content analytics', 'new_user_data', 'loginlog'].includes(x.collection))) {
+      const limit = q.collection === 'new_user_data' ? signupBase : watchBase;
+      expect(t(q.to), `EKD-12: ${q.collection} ${q.from}–${q.to} stays before the open-time read`).toBeLessThanOrEqual(limit);
+    }
+
+    // A second visit to the same range reads nothing.
+    await page.getByTestId('ekd-period-7d').click();
+    await expect.poll(() => cardValue(page.getByTestId('ekd-card-signups')), { message: 'EKD-12: Last 7 days again' }).toBe((await oracle('7d')).signups.total);
+    const again = reads.length;
+    await applyRange(page, from, to);
+    await expectCards(page, o, io, 'EKD-12 older range again');
+    expect(reads.length, 'EKD-12: the older days are kept — nothing read the second time').toBe(again);
+  });
+
+  test('EKD-13 switching period while an older read is in flight never shows stale numbers', async ({ page }) => {
+    let finished = 0;
+    await openKpis(page);
+    await waitReady(page);
+    const now = Date.now();
+    const watchBase = istMidnight(now, 29);
+    const older = (q: Q) => !!q.from && Date.parse(q.from) < watchBase;
+    page.on('requestfinished', r => {
+      if (!isRunQuery(r.method(), r.url())) return;
+      const q = parseQuery(r.postData());
+      if (q.collection === 'content analytics' && older(q)) finished++;
+    });
+    const hold = await interceptRunQuery(page, 'content analytics', 'hold', older);
+    const { from, to } = oldRange(now);
+    const oOld = await oracle({ from, to });
+    const o7 = await oracle('7d');
+    try {
+      await applyRange(page, from, to);
+      await expect.poll(() => hold.seen(), { message: 'EKD-13: the older watch read is held' }).toBeGreaterThan(0);
+      await expect(page.getByTestId('ekd-card-avgwatch').getByTestId('ekd-card-loading'), 'EKD-13: avg watch waits for it').toBeVisible();
+      await expect(page.getByTestId('ekd-card-completion').getByTestId('ekd-card-loading')).toBeVisible();
+      await expect(page.getByTestId('ekd-top-loading'), 'EKD-13: top videos waits for it').toBeVisible();
+      await expect.poll(() => cardValue(page.getByTestId('ekd-card-signups')), { message: 'EKD-13: sign-ups does not wait for the watch read', timeout: 60_000 }).toBe(oOld.signups.total);
+
+      // Switch while the read is in flight: Last 7 days shows its own numbers at once.
+      await page.getByTestId('ekd-period-7d').click();
+      await expect.poll(() => cardValue(page.getByTestId('ekd-card-avgwatch')), { message: 'EKD-13: Last 7 days at once', timeout: 10_000 }).toBe(want(o7.avg?.total));
+      await expect.poll(() => cardValue(page.getByTestId('ekd-card-completion')), { timeout: 10_000 }).toBe(want(o7.completion?.total));
+
+      // The late read lands — and changes nothing on Last 7 days.
+      const held = hold.seen();
+      hold.release();
+      await expect.poll(() => finished, { message: 'EKD-13: the held read finishes', timeout: 60_000 }).toBeGreaterThanOrEqual(held);
+      await page.waitForTimeout(500);
+      expect(await cardValue(page.getByTestId('ekd-card-avgwatch')), 'EKD-13: the late read never overwrites Last 7 days').toBe(want(o7.avg?.total));
+      expect(await cardValue(page.getByTestId('ekd-card-completion'))).toBe(want(o7.completion?.total));
+      expect(await cardValue(page.getByTestId('ekd-card-signups'))).toBe(o7.signups.total);
+    } finally {
+      hold.release();
+      await hold.dispose();
+    }
+    // Back to the older range: the late read was kept, so its numbers show without reading again.
+    await applyRange(page, from, to);
+    await expectCards(page, oOld, installsOracle({ from, to }), 'EKD-13 older range after the switch');
   });
 });
