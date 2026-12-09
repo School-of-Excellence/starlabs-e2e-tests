@@ -4382,3 +4382,199 @@ export async function clearTestModeWorkshops(): Promise<void> {
     ...Object.values(wsTestMode.ids).map(id => db.collection('workshopconfiguration').doc(id).delete().catch(() => undefined)),
   ]);
 }
+
+// =================================================================================================
+// 2026-12-08 — EiFlix Daily Question configuration (/eiflixdailyquestion, EDQ-01..10).
+//
+// The world, by day relative to TODAY IN INDIA (utcoffsetminutes 330, the apps' `streakDayKey`):
+//   T-3  PAST    switched-off question in the past (can't be switched on; its wording can be edited)
+//   T-1  —       past and empty: plain, no "+"
+//   T    ANS     today's question, ANSWERED (2 responses): Delete blocked, date locked
+//   T+1  —       gap ("No question")
+//   T+2  ON+OFF  an enabled question AND a switched-off spare on the same date (both listed, the spare dimmed)
+//   T+3  —       gap — EDQ-04 adds here
+//   T+4  —       gap — the reserved ciquestions/_streaks doc carries THIS date (negative control: never listed,
+//                never counted as a clash, never touched)
+//   T+5  FAR     enabled text question with an unmanaged legacy field — EDQ-06 edits it
+//   T+6  DEL     enabled, unanswered — the Delete target (the last enabled day)
+//   T+7  —       after the last enabled day: dashed "+"
+//   (no date) NODATE — never listed
+// Plus classify/eiflixstreak (or none: the first run), and two `participant metadata` people for Restore any day.
+//
+// Every doc is run-tagged. The app's own writes carry no tag, so the teardown also removes ciquestions docs whose
+// question text carries this run's `EDQ … <run>` marker. classify/eiflixstreak and ciquestions/_streaks are fixed ids:
+// both are snapshotted before the seed and put back exactly after (a `_streaks` doc we did not create is never touched).
+// =================================================================================================
+
+/** India day key `YYYY-MM-DD` of `now` + `offset` days (UTC getters on a shifted instant — never the browser zone). */
+export function dqDay(offset = 0, now = Date.now(), utcOffsetMinutes = 330): string {
+  const d = new Date(now + utcOffsetMinutes * 60_000);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + offset)).toISOString().slice(0, 10);
+}
+
+export const wsDq = {
+  ids: {
+    PAST: `${RUN}_edq_past`, ANS: `${RUN}_edq_ans`, ON: `${RUN}_edq_on`, OFF: `${RUN}_edq_off`,
+    FAR: `${RUN}_edq_far`, DEL: `${RUN}_edq_del`, NODATE: `${RUN}_edq_nodate`,
+    /** Written by EDQ-05 behind the open dialog's back (the fresh re-check before the write). */
+    RACE: `${RUN}_edq_race`,
+  },
+  day: { PAST: -3, PAST_EMPTY: -1, ANS: 0, GAP_A: 1, ON: 2, GAP_ADD: 3, GAP_STREAKS: 4, FAR: 5, DEL: 6, AFTER: 7 },
+  text: {
+    PAST: `EDQ Past Off ${RUN}`, ANS: `EDQ Answered Today ${RUN}`, ON: `EDQ On Duty ${RUN}`, OFF: `EDQ Parked Spare ${RUN}`,
+    FAR: `EDQ Far Text ${RUN}`, DEL: `EDQ Delete Me ${RUN}`, NODATE: `EDQ No Date ${RUN}`, STREAKS: `EDQ Streaks Doc ${RUN}`,
+    RACE: `EDQ Race ${RUN}`,
+  },
+  /** Every question text this spec types or seeds starts with this and carries the run id. */
+  marker: 'EDQ ',
+  streaksId: '_streaks',
+  responders: [`${RUN}_pf_p0`, `${RUN}_pf_p1`],
+  person: {
+    A: { id: `${RUN}_edq_pa`, name: `EDQ Person Alpha ${RUN}`, email: `edq.alpha+${RUN}@example.com` },
+    B: { id: `${RUN}_edq_pb`, name: `EDQ Person Bravo ${RUN}`, email: `edq.bravo+${RUN}@example.com` },
+    /** In restoreanydayusers but in no directory: the chip falls back to the id. */
+    GHOST: `${RUN}_edq_ghost`,
+  },
+};
+
+/** The stored settings doc EDQ-01/09/10 start from (updatedat is set by the seed). */
+export function dqSeededSettings(): Record<string, any> {
+  return {
+    enabled: false,
+    utcoffsetminutes: 330,
+    restore: { enabled: true, maxmisseddays: 3, permonth: 4, legacynote: `keep ${RUN}` },
+    restoreanydayusers: [wsDq.person.A.id, wsDq.person.GHOST],
+    texts: { title: `EDQ Seeded Title ${RUN}`, skip: `EDQ Seeded Skip ${RUN}`, retiredkey: `keep me ${RUN}` },
+    legacyfield: `keep ${RUN}`,
+  };
+}
+
+type DqSnap = { exists: boolean; data: Record<string, any> | null };
+let dqSettingsBefore: DqSnap | null = null;
+let dqStreaksOurs = false;
+
+const dqDb = () => seed.initAdmin().firestore();
+const updateKey = (snap: any): string => (snap?.updateTime ? `${snap.updateTime.seconds}.${snap.updateTime.nanoseconds}` : '');
+
+/**
+ * Seed the Daily Question world (see the block comment above). `settings: false` = the first run (no settings doc).
+ * Returns today's India key the world was built around.
+ */
+export async function seedDailyQuestionWorld(opts: { settings: boolean }): Promise<string> {
+  const db = dqDb();
+  const admin = seed.initAdmin();
+  const T = admin.firestore.Timestamp;
+  const tag = { testrunid: RUN, _testdata: true };
+  const now = Date.now();
+  const day = (k: keyof typeof wsDq.day) => dqDay(wsDq.day[k], now);
+  const created = T.fromDate(new Date(now - 3 * 86_400_000));
+
+  const st = await db.collection('classify').doc('eiflixstreak').get();
+  dqSettingsBefore = { exists: st.exists, data: st.exists ? (st.data() || {}) : null };
+
+  const q = (id: string, data: Record<string, any>) => db.collection('ciquestions').doc(id).set({ ...data, ...tag });
+  await Promise.all([
+    q(wsDq.ids.PAST, { date: day('PAST'), question: wsDq.text.PAST, type: 'text', description: '', maxlength: 500, required: true, enabled: false, createdat: created }),
+    q(wsDq.ids.ANS, { date: day('ANS'), question: wsDq.text.ANS, type: 'radio', options: ['Calm', 'Busy'], description: 'How is today?', required: true, enabled: true, createdat: created }),
+    q(wsDq.ids.ON, { date: day('ON'), question: wsDq.text.ON, type: 'text', description: '', maxlength: 500, required: true, enabled: true, createdat: created }),
+    q(wsDq.ids.OFF, { date: day('ON'), question: wsDq.text.OFF, type: 'checkbox', options: ['A', 'B'], description: '', required: false, enabled: false, createdat: created }),
+    q(wsDq.ids.FAR, { date: day('FAR'), question: wsDq.text.FAR, type: 'text', description: 'Seeded description', maxlength: 300, required: true, enabled: true, docid: wsDq.ids.FAR, createdat: created }),
+    q(wsDq.ids.DEL, { date: day('DEL'), question: wsDq.text.DEL, type: 'text', description: '', maxlength: 500, required: true, enabled: true, createdat: created }),
+    q(wsDq.ids.NODATE, { question: wsDq.text.NODATE, type: 'text', description: '', required: true, enabled: true }),
+  ]);
+  await Promise.all(wsDq.responders.map((pid, i) =>
+    db.collection('ciquestions').doc(wsDq.ids.ANS).collection('responses').doc(pid)
+      .set({ answer: i ? 'Busy' : 'Calm', profileid: pid, answeredat: T.fromDate(new Date(now - 3_600_000)), ...tag })));
+
+  // The reserved streak doc: only when there is none (a `_streaks` we did not write is never touched).
+  const sk = await db.collection('ciquestions').doc(wsDq.streaksId).get();
+  dqStreaksOurs = !sk.exists || (sk.data() || {})['testrunid'] === RUN;
+  if (dqStreaksOurs) {
+    await db.collection('ciquestions').doc(wsDq.streaksId)
+      .set({ date: day('GAP_STREAKS'), question: wsDq.text.STREAKS, type: 'text', enabled: true, ...tag });
+    await db.collection('ciquestions').doc(wsDq.streaksId).collection('responses').doc(wsDq.responders[0])
+      .set({ streak: 3, lastday: dqDay(-1, now), ...tag });
+  }
+
+  await Promise.all([wsDq.person.A, wsDq.person.B].map(p =>
+    db.collection('participant metadata').doc(p.id).set({ name: p.name, email: p.email, ...tag })));
+
+  const settingsRef = db.collection('classify').doc('eiflixstreak');
+  if (opts.settings) await settingsRef.set({ ...dqSeededSettings(), ...tag, updatedat: T.fromDate(new Date('2026-01-01T00:00:00Z')) });
+  else await settingsRef.delete();
+  return dqDay(0, now);
+}
+
+/** classify/eiflixstreak as stored, or null. */
+export async function dqSettingsDoc(): Promise<Record<string, any> | null> {
+  const s = await dqDb().collection('classify').doc('eiflixstreak').get();
+  return s.exists ? (s.data() || {}) : null;
+}
+
+/** Another admin's write, behind the open page's back (the stale-tab case). */
+export async function dqSettingsSetBehindTheScreen(patch: Record<string, any>): Promise<void> {
+  await dqDb().collection('classify').doc('eiflixstreak').set(patch, { merge: true });
+}
+
+/** One question doc's data, or null. */
+export async function dqQuestion(id: string): Promise<Record<string, any> | null> {
+  const s = await dqDb().collection('ciquestions').doc(id).get();
+  return s.exists ? (s.data() || {}) : null;
+}
+
+/** The docs with exactly this question text (the app's creates carry no run tag). */
+export async function dqQuestionsByText(text: string): Promise<Array<{ id: string; data: Record<string, any> }>> {
+  const s = await dqDb().collection('ciquestions').where('question', '==', text).get();
+  return s.docs.map((d: any) => ({ id: d.id, data: d.data() || {} }));
+}
+
+/** Number of answers under a question. */
+export async function dqResponseCount(id: string): Promise<number> {
+  const s = await dqDb().collection('ciquestions').doc(id).collection('responses').get();
+  return s.size;
+}
+
+/** An enabled question written straight to Firestore (EDQ-05: another admin, while the dialog is open). */
+export async function dqWriteRaceQuestion(date: string): Promise<void> {
+  await dqDb().collection('ciquestions').doc(wsDq.ids.RACE).set({
+    date, question: wsDq.text.RACE, type: 'text', description: '', maxlength: 500, required: true, enabled: true,
+    testrunid: RUN, _testdata: true,
+  });
+}
+
+/** `_streaks` and its seeded response: data + updateTime, to prove the screen never wrote either. */
+export async function dqStreaksState(): Promise<{ ours: boolean; doc: any; docUpdate: string; resp: any; respUpdate: string }> {
+  const db = dqDb();
+  const d = await db.collection('ciquestions').doc(wsDq.streaksId).get();
+  const r = await db.collection('ciquestions').doc(wsDq.streaksId).collection('responses').doc(wsDq.responders[0]).get();
+  return { ours: dqStreaksOurs, doc: d.exists ? d.data() : null, docUpdate: updateKey(d), resp: r.exists ? r.data() : null, respUpdate: updateKey(r) };
+}
+
+/** Remove the world: seeded docs, the app's creates (by the run marker), responses, people; settings put back. */
+export async function clearDailyQuestionWorld(): Promise<void> {
+  const db = dqDb();
+  const delWithResponses = async (id: string) => {
+    const ref = db.collection('ciquestions').doc(id);
+    const rs = await ref.collection('responses').get().catch(() => ({ docs: [] as any[] }));
+    await Promise.all(rs.docs.map((d: any) => d.ref.delete().catch(() => undefined)));
+    await ref.delete().catch(() => undefined);
+  };
+  const ids = new Set<string>(Object.values(wsDq.ids));
+  const all = await db.collection('ciquestions').get().catch(() => ({ docs: [] as any[] }));
+  for (const d of all.docs) {
+    if (d.id === wsDq.streaksId) continue;
+    const data = d.data() || {};
+    const text = typeof data.question === 'string' ? data.question : '';
+    if (data.testrunid === RUN || (text.startsWith(wsDq.marker) && text.includes(RUN))) ids.add(d.id);
+  }
+  for (const id of ids) await delWithResponses(id);
+  if (dqStreaksOurs) {
+    const sk = await db.collection('ciquestions').doc(wsDq.streaksId).get();
+    if (!sk.exists || (sk.data() || {})['testrunid'] === RUN) await delWithResponses(wsDq.streaksId);
+  }
+  await Promise.all([wsDq.person.A.id, wsDq.person.B.id].map(id => db.collection('participant metadata').doc(id).delete().catch(() => undefined)));
+  const ref = db.collection('classify').doc('eiflixstreak');
+  if (dqSettingsBefore?.exists && dqSettingsBefore.data) await ref.set(dqSettingsBefore.data);
+  else await ref.delete().catch(() => undefined);
+  dqSettingsBefore = null;
+}
