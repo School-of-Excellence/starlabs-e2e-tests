@@ -31,14 +31,17 @@
 //   EKD-08  Charts: the Sign-ups area chart has one point per day (Last 7 days) / per India hour (Today) and its points
 //           are the oracle's buckets — they add up to the card's total, the peak is marked with its value; the Installs
 //           chart has one stacked bar per day of the installs window whose Android / iPhone numbers add up to the card.
-//           No NaN in any chart and no sideways scroll at 1440, 1280 and 1024 wide.
+//           Hovering a Sign-ups point shows "<its axis label> · <its count>" (Last 7 days: every day; Today: the
+//           latest hour) and leaving the chart hides it. No NaN in any chart and no sideways scroll at 1440, 1280, 1024.
 //   EKD-09  Ring cards: the % in the centre, the ring filled to it, platform chips = the oracle. Avg watch: one bar per
 //           platform, the longest at full length and the others in proportion. Top videos rows: rank badges (top 3
-//           gold), a play tile per row, the watch-time bar split by platform, a completion mini ring. "How these are
-//           counted" is folded until opened.
+//           gold), a play tile per row, the watch-time bar split by platform (hovering a piece shows "<platform> ·
+//           <time>"), a completion mini ring. "How these are counted" is folded until opened.
 //   EKD-10  Custom range: the popover opens from the current period with the earliest day named; the quick picks fill
 //           From / To; Last month → Apply: the button and the header line show the range and every card equals the
-//           oracle for exactly those days (Installs: the chosen days when the stores have reported them all).
+//           oracle for exactly those days (Installs: the chosen days when the stores have reported them all). A range
+//           ending today: every card = the oracle, Installs keeps the chosen start and stops on the latest day both
+//           stores reported; today alone → Installs "No store numbers yet".
 //   EKD-11  Custom range calendar: Monday-first months inside the allowed span only, today marked; first click =
 //           From, second = To (swapped when earlier); days before the earliest and after today can't be picked; a
 //           start before the earliest → the field goes red, the error line, Apply disabled; From after To → Apply
@@ -48,6 +51,15 @@
 //           visit to the same range reads nothing.
 //   EKD-13  Switching period while an older read is in flight: the watch cards wait, Sign-ups does not; Last 7 days
 //           then shows its own numbers at once, and the late read never overwrites them.
+//   EKD-14  Sign-ups peak tag vs the hover tag (Last 7 days, 1440 wide): hovering the peak day hides the peak's count
+//           tag (its dot stays); hovering any day whose pill is well clear of the peak's leaves it shown (days two or
+//           more from the peak must be clear — precondition); moving on to a far day, and leaving the chart, bring it
+//           back with its count. (Days here are ~90+ units apart, so no other day's pill reaches the peak's: EKD-15.)
+//   EKD-15  Sign-ups peak tag vs a NEIGHBOUR's hover tag (Last 30 days, 1440 wide; own seed: 5 sign-ups 20 days back =
+//           the peak, 4 the day after, none the day before): the day after's pill lands on the peak's (precondition)
+//           and hides its tag; the day before is level with it sideways but far lower (precondition) and leaves it
+//           shown — the app weighs height, not just "next to the peak"; every one of the 30 days: covering → hidden,
+//           well clear → shown; moving off, and leaving the chart, bring it back with its count.
 //
 // Recon (starlabs-angular src/app/New-Workshop/eiflix-kpi-dashboard/): eiflix-kpi.engine.ts (the math), eiflix-kpi.data.ts
 // (REST runQuery reads: new_user_data.created, `content analytics`.logdate, loginlog.date, eiflixinstalls.date — select
@@ -60,7 +72,7 @@
 // last month); eiflixinstalls days (doc id = the India date, as the cloud function writes them) relative to today in
 // India. Hooks: `ekd-*` (eiflix-kpi-dashboard.component.html) — all new with this screen, so the hub-ahead guard
 // (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
-// EKD_SHOTS_DIR (local only, unset in CI): EKD-08 / EKD-10 also save built-full.png, built-1024.png, built-range.png.
+// EKD_SHOTS_DIR (local only, unset in CI): EKD-08 / EKD-10 also save built-full.png, built-hover.png, built-1024.png, built-range.png.
 import { test, expect, Page, Route, Locator } from '@playwright/test';
 import { installWshopStubs, loginAsWshopAdmin } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
@@ -357,8 +369,9 @@ async function oracle(per: Per, now = Date.now()) {
 type Oracle = Awaited<ReturnType<typeof oracle>>;
 
 /**
- * Installs oracle: N days ending on the newest day (before today) that has BOTH stores; TV apart. A custom range that
- * ends on or before that day is fully reported, so exactly its own days.
+ * Installs oracle: a preset = N days ending on the newest day (before today) that has BOTH stores; TV apart. A custom
+ * range keeps its own start and stops on that day (operator 2026-12-09: 9 Sep – 9 Dec → 9 Sep – 4 Dec); one that ends
+ * on or before it is exactly its own days. (A custom range wholly after that day shows "No store numbers yet.".)
  */
 function installsOracle(per: Per) {
   const now = Date.now();
@@ -366,7 +379,9 @@ function installsOracle(per: Per) {
   const latest = istDate(now, Math.min(...days.filter(d => d.back > 0 && d.a !== null && d.i !== null).map(d => d.back)));
   const chosen = spanOf(per, now);
   const custom = typeof per === 'object';
-  const w = custom && chosen.to <= latest ? { from: chosen.from, to: chosen.to } : { from: addDay(latest, -daysApart(chosen.from, chosen.to)), to: latest };
+  const w = custom
+    ? { from: chosen.from, to: chosen.to <= latest ? chosen.to : latest }
+    : { from: addDay(latest, -daysApart(chosen.from, chosen.to)), to: latest };
   const inside = days.filter(d => d.date >= w.from && d.date <= w.to);
   const sum = (f: (d: typeof days[number]) => number | null) => inside.reduce((n, d) => n + (f(d) ?? 0), 0);
   const android = sum(d => d.a), ios = sum(d => d.i), tv = sum(d => d.t);
@@ -453,11 +468,12 @@ async function applyRange(page: Page, from: string, to: string): Promise<void> {
 async function chartValues(chart: Locator): Promise<{ values: number[]; peak: string | null; markup: string }> {
   return chart.evaluate((svg: Element) => {
     const num = (e: Element | null | undefined, a: string) => Number(e?.getAttribute(a));
-    const grid = Array.from(svg.querySelectorAll('line'));
+    const grid = Array.from(svg.querySelectorAll('line')).filter(l => !svg.querySelector('[data-testid="ekd-signups-hover"]')?.contains(l));
     const ticks = Array.from(svg.querySelectorAll('text[text-anchor="end"]')).map(t => Number(t.textContent));
     const y0 = num(grid[0], 'y1'), yTop = num(grid[grid.length - 1], 'y1'), top = ticks[ticks.length - 1];
     const peak = svg.querySelector('[data-testid="ekd-signups-peak"]');
-    const dots = Array.from(svg.querySelectorAll('circle')).filter(c => !peak || !peak.contains(c));
+    const hover = svg.querySelector('[data-testid="ekd-signups-hover"]');
+    const dots = Array.from(svg.querySelectorAll('circle')).filter(c => (!peak || !peak.contains(c)) && (!hover || !hover.contains(c)));
     return {
       values: dots.map(c => Math.round(((y0 - num(c, 'cy')) / (y0 - yTop)) * top)),
       peak: peak ? (peak.textContent || '').trim() : null,
@@ -466,6 +482,20 @@ async function chartValues(chart: Locator): Promise<{ values: number[]; peak: st
   });
 }
 const dashOf = async (ring: Locator) => Number(((await ring.locator('circle').nth(1).getAttribute('stroke-dasharray')) || '').split(' ')[0]);
+
+/** A Sign-ups tag pill as drawn, in the chart's own units: its group's translate(x,y) plus the pill rect inside it. */
+interface Pill { x0: number; x1: number; y0: number; y1: number; }
+async function pillOf(owner: Locator): Promise<Pill> {
+  return owner.locator(':scope > g').evaluate((g: Element) => {
+    const m = /translate\(\s*(-?[\d.]+)[\s,]+(-?[\d.]+)\s*\)/.exec(g.getAttribute('transform') || '');
+    const r = g.querySelector('rect');
+    const n = (a: string) => Number(r?.getAttribute(a));
+    const x = Number(m?.[1]) + n('x'), y = Number(m?.[2]) + n('y');
+    return { x0: x, x1: x + n('width'), y0: y, y1: y + n('height') };
+  });
+}
+/** The space between two pills on each axis (negative = they overlap on that axis). */
+const gapOf = (a: Pill, b: Pill) => ({ x: Math.max(a.x0 - b.x1, b.x0 - a.x1), y: Math.max(a.y0 - b.y1, b.y0 - a.y1) });
 
 /** runQuery requests: which collection and which date span (timestamps for the date fields, strings for installs). */
 interface Q { collection: string; from?: string; to?: string; }
@@ -759,6 +789,23 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     if (max7 > 0) await expect(chart.getByTestId('ekd-signups-peak'), 'EKD-08: the peak day is marked with its count').toHaveText(String(max7));
     else await expect(chart.getByTestId('ekd-signups-peak')).toHaveCount(0);
 
+    // Hover: every day's point shows "<its axis label> · <its count>"; leaving the chart hides it.
+    const hits = chart.getByTestId('ekd-signups-hit');
+    const hover = chart.getByTestId('ekd-signups-hover');
+    await expect(hits, 'EKD-08: one hover strip per day').toHaveCount(o7.buckets.length);
+    await page.mouse.move(2, 2);   // the pointer may still rest on the chart from an earlier click
+    await expect(hover, 'EKD-08: nothing is shown while the pointer is off the chart').toHaveCount(0);
+    const axis = (await chart.locator(':scope > text').allTextContents()).map(t => flat(t));
+    expect(axis.length, 'EKD-08 precondition: Last 7 days labels every day').toBe(o7.buckets.length);
+    for (let i = 0; i < o7.buckets.length; i++) {
+      await hits.nth(i).hover();
+      await expect(hover, `EKD-08: hovering ${axis[i]} shows its count`).toHaveText(`${axis[i]} · ${o7.buckets[i]}`);
+    }
+    await hits.nth(Math.max(0, o7.buckets.indexOf(Math.max(...o7.buckets)) - 1)).hover();
+    await shoot(page, 'built-hover.png');
+    await page.mouse.move(2, 2);
+    await expect(hover, 'EKD-08: leaving the chart hides the count').toHaveCount(0);
+
     // Installs: one stacked bar per day of the installs window; Android / iPhone per day add up to the card.
     const io = installsOracle('7d');
     const bars = page.getByTestId('ekd-installs-chart');
@@ -790,6 +837,11 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     expect(gt.values, 'EKD-08: each hour is the oracle\'s sign-ups that hour').toEqual(ot.buckets.slice(0, gt.values.length));
     expect(String(gt.values.reduce((a, b) => a + b, 0)), 'EKD-08: Today\'s points add up to the card').toBe(await totalOf(page.getByTestId('ekd-card-signups')));
     expect(gt.markup).not.toContain('NaN');
+    await expect(chart.getByTestId('ekd-signups-hit'), 'EKD-08: Today has one hover strip per hour').toHaveCount(gt.values.length);
+    await chart.getByTestId('ekd-signups-hit').last().hover();
+    await expect(chart.getByTestId('ekd-signups-hover'), 'EKD-08: hovering the latest hour shows its count')
+      .toHaveText(new RegExp(`^\\d{2}:00 · ${gt.values[gt.values.length - 1]}$`));
+    await page.mouse.move(2, 2);
     // Installs for Today: the one latest day both stores reported, one bar.
     expect((await bars.locator('title').allTextContents()).map(t => flat(t)), 'EKD-08: Today = one bar').toEqual(installsOracle('today').bars);
   });
@@ -838,6 +890,23 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     await expect(segs, 'EKD-09: the #1 watch-time bar has one piece per platform it was played on').toHaveCount(Object.keys(tv.bySec).length);
     const widths = await segs.evaluateAll(els => els.map(e => parseFloat((e as HTMLElement).style.width)));
     expect(widths.reduce((a, b) => a + b, 0), 'EKD-09: the #1 bar is full length').toBeCloseTo(100, 0);
+    // Hovering a piece of the bar names its platform and time ("Website · 40 h"), pieces in the order Website,
+    // Android, iPhone, TV, phone not known — one label at a time, hidden again when the pointer leaves.
+    const NAME: Record<string, string> = { ...LABEL, unknown: 'Phone not known' };
+    const order = ['web', 'android', 'ios', 'tv', 'unknown'].filter(b => (tv.bySec[b] || 0) > 0);
+    const tips = first.getByTestId('ekd-top-tip');
+    const shownTips = first.locator('[data-testid="ekd-top-tip"]:visible');
+    await expect(shownTips, 'EKD-09: no platform label before hovering').toHaveCount(0);
+    for (let i = 0; i < order.length; i++) {
+      await segs.nth(i).hover();
+      await expect(segs.nth(i), `EKD-09: piece ${i + 1} is ${NAME[order[i]]}'s colour`).toHaveClass(new RegExp(`kpi-c-${order[i]}`));
+      await expect(tips.nth(i), `EKD-09: hovering piece ${i + 1} shows ${NAME[order[i]]}`).toBeVisible();
+      await expect(tips.nth(i)).toHaveText(`${NAME[order[i]]} · ${fmtHours(tv.bySec[order[i]])}`);
+      await expect(shownTips, 'EKD-09: one platform label at a time').toHaveCount(1);
+      if (i === 0 && SHOTS) await page.screenshot({ path: `${SHOTS}/built-top-hover.png` });   // viewport only: a resize would drop :hover
+    }
+    await page.mouse.move(2, 2);
+    await expect(shownTips, 'EKD-09: the label hides when the pointer leaves').toHaveCount(0);
     expect(await dashOf(first.getByTestId('ekd-top-ring')), 'EKD-09: the mini ring is filled to the completion').toBeCloseTo(((tv.completion ?? 0) / 100) * 2 * Math.PI * 14, 0);
 
     // A 0% ring draws no arc (a round line cap would leave a dot): the Unknown Phone video, 0 of 2 plays finished.
@@ -908,6 +977,19 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     if (g.values.length) expect(g.values, 'EKD-10: the points are last month\'s sign-ups per day').toEqual(o.buckets);
     expect(g.markup).not.toContain('NaN');
     await expect(page.getByTestId('ekd-page'), 'EKD-10: never NaN').not.toContainText('NaN');
+
+    // A range ending today (the stores have not reported the last days yet): Installs keeps the chosen start and stops
+    // on the latest day both stores reported — "<chosen start> – <latest>, to the latest day both reported".
+    const f14 = addDay(today, -13);
+    await applyRange(page, f14, today);
+    await expect(btn, 'EKD-10: the button shows the 14-day range').toHaveText(fmtRange(f14, today));
+    const io14 = installsOracle({ from: f14, to: today });
+    expect(io14.line, 'EKD-10 oracle sanity: Installs starts on the chosen day').toContain(`· ${fmtDay(f14)} – `);
+    await expectCards(page, await oracle({ from: f14, to: today }), io14, 'EKD-10 range ending today');
+    // A range wholly after the latest reported day: nothing to show yet.
+    await applyRange(page, today, today);
+    await expect(page.getByTestId('ekd-card-installs').getByTestId('ekd-card-empty'), 'EKD-10: today only → no store numbers yet')
+      .toContainText('No store numbers yet', { timeout: 60_000 });
   });
 
   test('EKD-11 Custom range calendar: two clicks (swapped when earlier), only allowed days, the earliest-day guard; Esc / Cancel / outside close', async ({ page }) => {
@@ -1107,5 +1189,130 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     // Back to the older range: the late read was kept, so its numbers show without reading again.
     await applyRange(page, from, to);
     await expectCards(page, oOld, installsOracle({ from, to }), 'EKD-13 older range after the switch');
+  });
+
+  test('EKD-14 Sign-ups: the peak\'s count tag steps aside while a hover tag would cover it, and comes back after', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openKpis(page);
+    await waitReady(page);
+    const o7 = await oracle('7d');
+    const max7 = Math.max(...o7.buckets), pk = o7.buckets.indexOf(max7);   // the app marks the first day with the most
+    expect(max7, 'EKD-14 precondition: the world has sign-ups in the last 7 days, so a peak is marked').toBeGreaterThan(0);
+
+    const chart = page.getByTestId('ekd-signups-chart');
+    await expect(chart, 'EKD-14: the sign-ups chart is drawn').toBeVisible();
+    expect((await chartValues(chart)).values, 'EKD-14 precondition: the chart shows the oracle\'s Last 7 days').toEqual(o7.buckets);
+    const peak = chart.getByTestId('ekd-signups-peak');
+    const peakTag = peak.locator('text');
+    const hits = chart.getByTestId('ekd-signups-hit');
+    const hover = chart.getByTestId('ekd-signups-hover');
+    await expect(hits, 'EKD-14: one hover strip per day').toHaveCount(o7.buckets.length);
+    const axis = (await chart.locator(':scope > text').allTextContents()).map(t => flat(t));
+    expect(axis.length, 'EKD-14 precondition: Last 7 days labels every day').toBe(o7.buckets.length);
+
+    await page.mouse.move(2, 2);   // the pointer may still rest on the chart
+    await expect(hover, 'EKD-14: nothing is hovered').toHaveCount(0);
+    await expect(peakTag, 'EKD-14: with nothing hovered the peak shows its count').toBeVisible();
+    await expect(peakTag, 'EKD-14: the peak tag is the day\'s count').toHaveText(String(max7));
+
+    // Every day: the peak day's own hover pill hides the peak's tag; a pill well clear of it leaves it shown (the few
+    // units between "touching" and "well clear" are the app's breathing room — no assertion there). On Last 7 days the
+    // days are ~90+ units apart at 1440, so no OTHER day's pill can reach the peak's: that path is EKD-15 (Last 30 days).
+    for (let i = 0; i < o7.buckets.length; i++) {
+      await hits.nth(i).hover();
+      await expect(hover, `EKD-14: hovering ${axis[i]} shows its tag`).toHaveText(`${axis[i]} · ${o7.buckets[i]}`);
+      await expect(peak.locator('circle'), `EKD-14: hovering ${axis[i]} keeps the peak's dot`).toBeVisible();
+      const g = gapOf(await pillOf(peak), await pillOf(hover));
+      expect(Number.isFinite(g.x) && Number.isFinite(g.y), `EKD-14 precondition: both pills are drawn (${axis[i]})`).toBe(true);
+      const covers = g.x < 0 && g.y < 0;
+      const clear = g.x >= 6 || g.y >= 4;
+      if (i === pk) expect(covers, `EKD-14 precondition: the peak day's hover pill sits on the peak pill (gap ${g.x}, ${g.y})`).toBe(true);
+      if (Math.abs(i - pk) >= 2) expect(clear, `EKD-14 precondition: at 1440 wide ${axis[i]} draws its pill clear of the peak's (gap ${g.x}, ${g.y})`).toBe(true);
+      if (i === pk) await expect(peakTag, `EKD-14: hovering the peak day (${axis[i]}), its own count tag steps aside`).toBeHidden();
+      else if (clear) await expect(peakTag, `EKD-14: hovering ${axis[i]}, clear of the peak, leaves the peak tag shown`).toBeVisible();
+    }
+
+    // Comes back: moving from the peak day to a far day shows it again while still hovering; leaving the chart too.
+    const far = pk >= 2 ? 0 : o7.buckets.length - 1;
+    await hits.nth(pk).hover();
+    await expect(peakTag, 'EKD-14: back on the peak day, its tag steps aside again').toBeHidden();
+    await hits.nth(far).hover();
+    await expect(hover, `EKD-14: hovering ${axis[far]} shows its tag`).toHaveText(`${axis[far]} · ${o7.buckets[far]}`);
+    await expect(peakTag, `EKD-14: moving on to ${axis[far]} brings the peak tag back`).toBeVisible();
+    await hits.nth(pk).hover();
+    await expect(peakTag, 'EKD-14: on the peak day once more, the tag steps aside').toBeHidden();
+    await page.mouse.move(2, 2);
+    await expect(hover, 'EKD-14: leaving the chart hides the hover tag').toHaveCount(0);
+    await expect(peakTag, 'EKD-14: the peak tag comes back when the hover ends').toBeVisible();
+    await expect(peakTag, 'EKD-14: still the peak\'s count').toHaveText(String(max7));
+  });
+
+  test('EKD-15 Sign-ups, Last 30 days: a neighbour\'s hover pill drawn over the peak\'s hides its tag; one a day away but far lower does not', async ({ page }) => {
+    // Its own sign-ups (removed with the world by afterEach): 5 on the day 20 back — the peak, so the axis top is
+    // niceMax(5) = 10 — and 4 on the day after. On Last 30 days the days are ~20–24 units apart at 1440, so the next
+    // day's pill ("<day> · 4", 83–90 wide) sits one day to the right and only ~14 units below the peak's: on top of it.
+    // The day before has no sign-ups: its pill is as close sideways but ~72 units lower — clear of it.
+    const now = Date.now();
+    const PEAK_BACK = 20;
+    const at = (back: number, k: number) => new Date(istMidnight(now, back) + 6 * HOUR + k * MIN);
+    for (let k = 0; k < 5; k++) await put('new_user_data', `${RUN}_kpi_pk${k}`, { created: at(PEAK_BACK, k), platform_name: 'eiflixweb', name: `KPI Peak ${k} ${RUN}` });
+    for (let k = 0; k < 4; k++) await put('new_user_data', `${RUN}_kpi_nx${k}`, { created: at(PEAK_BACK - 1, k), platform_name: 'eiflixandroid', name: `KPI Next ${k} ${RUN}` });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openKpis(page);
+    await waitReady(page);
+    await page.getByTestId('ekd-period-30d').click();
+    await expect(page.getByTestId('ekd-period-30d'), 'EKD-15: Last 30 days is selected').toHaveAttribute('aria-selected', 'true');
+    const o30 = await oracle('30d', now);
+    const max30 = Math.max(...o30.buckets), pk = o30.buckets.indexOf(max30);   // the app marks the first day with the most
+    expect(o30.buckets.length, 'EKD-15 precondition: Last 30 days is 30 days').toBe(30);
+    expect(pk, `EKD-15 precondition: the seeded day 20 back (${fmtDay(addDay(o30.from, 29 - PEAK_BACK))}) is the peak`).toBe(29 - PEAK_BACK);
+
+    const chart = page.getByTestId('ekd-signups-chart');
+    await expect(chart, 'EKD-15: the sign-ups chart is drawn').toBeVisible();
+    await expect.poll(async () => (await chartValues(chart)).values, { message: 'EKD-15 precondition: the chart shows the oracle\'s Last 30 days' }).toEqual(o30.buckets);
+    const peak = chart.getByTestId('ekd-signups-peak');
+    const peakTag = peak.locator('text');
+    const hits = chart.getByTestId('ekd-signups-hit');
+    const hover = chart.getByTestId('ekd-signups-hover');
+    await expect(hits, 'EKD-15: one hover strip per day').toHaveCount(o30.buckets.length);
+    // Longer than a week the labels are "20 Nov" (and thinned on the axis), so the expected tag is built from the day.
+    const label = (i: number) => fmtDay(addDay(o30.from, i));
+
+    await page.mouse.move(2, 2);   // the pointer may still rest on the chart
+    await expect(hover, 'EKD-15: nothing is hovered').toHaveCount(0);
+    await expect(peakTag, 'EKD-15: with nothing hovered the peak shows its count').toBeVisible();
+    await expect(peakTag, 'EKD-15: the peak tag is the day\'s count').toHaveText(String(max30));
+
+    // Every day: a hover pill drawn on top of the peak's hides its tag; one well clear of it leaves it shown. The
+    // preconditions pin both paths to real days so neither branch can go quietly dead: the peak day and the day after
+    // cover it; the day before overlaps it sideways only.
+    for (let i = 0; i < o30.buckets.length; i++) {
+      await hits.nth(i).hover();
+      await expect(hover, `EKD-15: hovering ${label(i)} shows its tag`).toHaveText(`${label(i)} · ${o30.buckets[i]}`);
+      await expect(peak.locator('circle'), `EKD-15: hovering ${label(i)} keeps the peak's dot`).toBeVisible();
+      const g = gapOf(await pillOf(peak), await pillOf(hover));
+      expect(Number.isFinite(g.x) && Number.isFinite(g.y), `EKD-15 precondition: both pills are drawn (${label(i)})`).toBe(true);
+      const covers = g.x < 0 && g.y < 0;
+      const clear = g.x >= 6 || g.y >= 4;
+      if (i === pk || i === pk + 1) expect(covers, `EKD-15 precondition: ${label(i)}'s hover pill is drawn over the peak's (gap ${g.x}, ${g.y})`).toBe(true);
+      if (i === pk - 1) expect(g.x < 0 && g.y >= 4, `EKD-15 precondition: ${label(i)}'s pill is level with the peak's sideways but well below it (gap ${g.x}, ${g.y})`).toBe(true);
+      if (covers) await expect(peakTag, `EKD-15: hovering ${label(i)}, whose pill covers it, the peak tag steps aside`).toBeHidden();
+      else if (clear) await expect(peakTag, `EKD-15: hovering ${label(i)}, clear of the peak, leaves the peak tag shown`).toBeVisible();
+    }
+
+    // Comes back: from the covering neighbour to the low one beside the peak, and when the hover ends.
+    await hits.nth(pk + 1).hover();
+    await expect(hover, `EKD-15: hovering ${label(pk + 1)} shows its tag`).toHaveText(`${label(pk + 1)} · ${o30.buckets[pk + 1]}`);
+    await expect(peakTag, `EKD-15: on ${label(pk + 1)} the peak tag steps aside again`).toBeHidden();
+    await hits.nth(pk - 1).hover();
+    await expect(hover, `EKD-15: hovering ${label(pk - 1)} shows its tag`).toHaveText(`${label(pk - 1)} · ${o30.buckets[pk - 1]}`);
+    await expect(peakTag, `EKD-15: moving on to ${label(pk - 1)} brings the peak tag back`).toBeVisible();
+    await hits.nth(pk + 1).hover();
+    await expect(peakTag, `EKD-15: back on ${label(pk + 1)}, it steps aside once more`).toBeHidden();
+    await page.mouse.move(2, 2);
+    await expect(hover, 'EKD-15: leaving the chart hides the hover tag').toHaveCount(0);
+    await expect(peakTag, 'EKD-15: the peak tag comes back when the hover ends').toBeVisible();
+    await expect(peakTag, 'EKD-15: still the peak\'s count').toHaveText(String(max30));
   });
 });
