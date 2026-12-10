@@ -4573,8 +4573,244 @@ export async function clearDailyQuestionWorld(): Promise<void> {
     if (!sk.exists || (sk.data() || {})['testrunid'] === RUN) await delWithResponses(wsDq.streaksId);
   }
   await Promise.all([wsDq.person.A.id, wsDq.person.B.id].map(id => db.collection('participant metadata').doc(id).delete().catch(() => undefined)));
+  await clearDqInsights();
   const ref = db.collection('classify').doc('eiflixstreak');
   if (dqSettingsBefore?.exists && dqSettingsBefore.data) await ref.set(dqSettingsBefore.data);
   else await ref.delete().catch(() => undefined);
   dqSettingsBefore = null;
+}
+
+// =================================================================================================
+// 2026-12-10 — answers in the calendar + the dialog's Responses tab, the Streaks tab, the closed day (EDQ-11..13).
+// Seeded ON TOP of the world above (seedDailyQuestionInsights, after seedDailyQuestionWorld({ settings: true })):
+//   T-8..T-5       M8 / M7 / M6 / M5  enabled past questions, no answers (the missed days the streak rule counts);
+//                                 with the base world's switched-off PAST (T-3) inside the gap: the apps' read takes
+//                                 the first maxmisseddays + 1 docs by date BEFORE dropping Off ones (OFFSLOT below)
+//   T-2            TEXT           enabled past text question with 52 answers: a long one (Show more), 50 bulk, and a
+//                                 restored one answered the next day (the 52nd row: only after Show more)
+//   T   (ANS)      today's radio question (Calm | Busy) re-seeded with 4 answers: web / widget / app / none, an option
+//                                 that no longer exists, a restored one, one person in no directory
+// People: profile_data, participant metadata and new_user_data (with and without movedtoexist) — "New" is the shared
+// StarLabs rule: a new_user_data doc whose movedtoexist is not true.
+// Streak records ciquestions/_streaks/responses/{id}: one per status (+ "last day", restores used up, any day, an Off
+// doc filling a read slot) and 50 bulk "answered today" ones so the list pages (50 of 59). Settings: dqSeededSettings (restore 3 days, 4 a month,
+// person A may restore any day). Everything is run-tagged and removed by clearDailyQuestionWorld.
+// =================================================================================================
+
+const IN = `${RUN}_edq_in`;
+export const wsDqIn = {
+  q: {
+    M8: { id: `${IN}_m8`, day: -8, text: `EDQ Missed Eight ${RUN}` },
+    M7: { id: `${IN}_m7`, day: -7, text: `EDQ Missed Seven ${RUN}` },
+    M6: { id: `${IN}_m6`, day: -6, text: `EDQ Missed Six ${RUN}` },
+    M5: { id: `${IN}_m5`, day: -5, text: `EDQ Missed Five ${RUN}` },
+    TEXT: { id: `${IN}_text`, day: -2, text: `EDQ Past Text ${RUN}` },
+  },
+  /**
+   * Answers on today's question (ANS), replacing the base world's two. Own ids: the base world's responders are the
+   * shared workshop roster profiles (wshop_pf_p0/p1) — never write or delete their profile docs.
+   */
+  ans: {
+    R0: { id: `${IN}_r0`, name: `EDQ Resp Zero ${RUN}`, email: `edq.zero+${RUN}@example.com` },
+    R1: { id: `${IN}_r1`, name: `EDQ Resp One ${RUN}`, email: `edq.one+${RUN}@example.com` },
+    R2: { id: `${IN}_r2`, name: `EDQ Resp Two ${RUN}` },
+    R3: { id: `${IN}_r3` },
+  },
+  /** Answers on the past text question. */
+  text: {
+    LONG: `${IN}_ta_long`,
+    LATE: `${IN}_ta_late`,
+    bulk: (i: number) => `${IN}_ta_${String(i).padStart(2, '0')}`,
+    BULK: 50,
+    longText: `EDQ long answer ${RUN}. ` + 'I kept answering every morning before work and it slowly became a habit. '.repeat(4),
+  },
+  streak: {
+    DONE: { id: `${IN}_s_done`, name: `EDQ Streak Done ${RUN}`, email: `edq.sdone+${RUN}@example.com` },
+    TODO: { id: `${IN}_s_todo`, name: `EDQ Streak Todo ${RUN}`, email: `edq.stodo+${RUN}@example.com` },
+    RESTORE: { id: `${IN}_s_restore`, name: `EDQ Streak Restore ${RUN}` },
+    LASTDAY: { id: `${IN}_s_lastday`, name: `EDQ Streak Last Day ${RUN}` },
+    LOST: { id: `${IN}_s_lost`, name: `EDQ Streak Lost ${RUN}` },
+    /** Missed M7, M6, M5 and TEXT by date (4 > 3), but the apps read 4 docs — M7, M6, M5 and the Off PAST — so 3. */
+    OFFSLOT: { id: `${IN}_s_offslot`, name: `EDQ Streak Off Slot ${RUN}` },
+    FULL: { id: `${IN}_s_full`, name: `EDQ Streak Full ${RUN}` },
+    /** Person A — in restoreanydayusers. */
+    ANYDAY: { id: wsDq.person.A.id, name: wsDq.person.A.name },
+    NOBODY: { id: `${IN}_s_nobody` },
+    /** No lastanswereddate: never listed. */
+    BAD: `${IN}_s_bad`,
+    bulk: (i: number) => `${IN}_s_bulk_${String(i).padStart(2, '0')}`,
+    BULK: 50,
+  },
+};
+
+/** India wall-clock time `h:m` on day `key` → epoch ms. */
+export const dqIstAt = (key: string, h: number, m: number): number => Date.parse(`${key}T00:00:00Z`) + (h * 60 + m - 330) * 60_000;
+
+const dqStreakCol = () => dqDb().collection('ciquestions').doc(wsDq.streaksId).collection('responses');
+
+function dqInsightPeopleIds(): Record<'profile_data' | 'participant metadata' | 'new_user_data', string[]> {
+  const a = wsDqIn.ans, s = wsDqIn.streak;
+  return {
+    profile_data: [a.R0.id, s.DONE.id],
+    'participant metadata': [a.R2.id, s.RESTORE.id, s.LASTDAY.id, s.LOST.id, s.OFFSLOT.id, s.FULL.id],
+    new_user_data: [a.R1.id, a.R2.id, s.TODO.id, s.RESTORE.id],
+  };
+}
+
+/** Seed the answers / streaks / people above. `today` = the key seedDailyQuestionWorld returned. */
+export async function seedDailyQuestionInsights(today: string): Promise<void> {
+  const db = dqDb();
+  const T = seed.initAdmin().firestore.Timestamp;
+  const tag = { testrunid: RUN, _testdata: true };
+  const d = (n: number) => dqDay(n, Date.parse(`${today}T12:00:00Z`) - 330 * 60_000, 330);
+  const ts = (ms: number) => T.fromMillis(ms);
+  const created = ts(Date.now() - 20 * 86_400_000);
+  const Q = wsDqIn.q;
+
+  const batch = () => db.batch();
+  let b = batch();
+  const q = (id: string, data: Record<string, any>) => b.set(db.collection('ciquestions').doc(id), { ...data, ...tag });
+  q(Q.M8.id, { date: d(Q.M8.day), question: Q.M8.text, type: 'text', description: '', maxlength: 500, required: true, enabled: true, createdat: created });
+  q(Q.M7.id, { date: d(Q.M7.day), question: Q.M7.text, type: 'radio', options: ['Yes', 'No'], description: '', required: true, enabled: true, createdat: created });
+  q(Q.M6.id, { date: d(Q.M6.day), question: Q.M6.text, type: 'text', description: '', maxlength: 500, required: true, enabled: true, createdat: created });
+  q(Q.M5.id, { date: d(Q.M5.day), question: Q.M5.text, type: 'checkbox', options: ['A', 'B'], description: '', required: true, enabled: true, createdat: created });
+  q(Q.TEXT.id, { date: d(Q.TEXT.day), question: Q.TEXT.text, type: 'text', description: '', maxlength: 500, required: true, enabled: true, createdat: created });
+
+  // Today's answers (ANS): the base world's two are removed (run-tagged, ours), these four are the only ones.
+  const A = wsDqIn.ans;
+  const ansCol = db.collection('ciquestions').doc(wsDq.ids.ANS).collection('responses');
+  for (const pid of wsDq.responders) b.delete(ansCol.doc(pid));
+  b.set(ansCol.doc(A.R0.id), { answer: 'Calm', type: 'radio', answeredon: today, platform_name: 'eiflixweb', createdat: ts(dqIstAt(today, 6, 12)), ...tag });
+  b.set(ansCol.doc(A.R1.id), { answer: 'Busy', type: 'radio', answeredon: today, platform_name: 'eiflixapp', answeredfrom: 'eiflixappwidget', createdat: ts(dqIstAt(today, 8, 10)), ...tag });
+  b.set(ansCol.doc(A.R2.id), { answer: 'Gone option', type: 'radio', answeredon: today, restored: true, platform_name: 'eiflixapp', createdat: ts(dqIstAt(today, 0, 40)), ...tag });
+  b.set(ansCol.doc(A.R3.id), { answer: 'Calm', ...tag });
+  await b.commit();
+
+  // The past text question: 50 bulk + a long one + a restored one answered the next day.
+  b = batch();
+  const tCol = db.collection('ciquestions').doc(Q.TEXT.id).collection('responses');
+  const tDay = d(Q.TEXT.day);
+  const X = wsDqIn.text;
+  b.set(tCol.doc(X.LONG), { answertext: X.longText, type: 'text', answeredon: tDay, platform_name: 'eiflixapp', createdat: ts(dqIstAt(tDay, 7, 0)), ...tag });
+  b.set(tCol.doc(X.LATE), { answertext: `EDQ late answer ${RUN}`, type: 'text', answeredon: d(Q.TEXT.day + 1), restored: true, platform_name: 'eiflixweb', createdat: ts(dqIstAt(d(Q.TEXT.day + 1), 21, 5)), ...tag });
+  for (let i = 0; i < X.BULK; i++) {
+    b.set(tCol.doc(X.bulk(i)), { answertext: `EDQ bulk answer ${i} ${RUN}`, type: 'text', answeredon: tDay, platform_name: 'eiflixweb', createdat: ts(dqIstAt(tDay, 10, i)), ...tag });
+  }
+  await b.commit();
+
+  // People.
+  b = batch();
+  const S = wsDqIn.streak;
+  const person = (col: string, id: string, data: Record<string, any>) => b.set(db.collection(col).doc(id), { ...data, ...tag });
+  person('profile_data', A.R0.id, { name: A.R0.name, email: A.R0.email });
+  person('new_user_data', A.R1.id, { name: A.R1.name, email: A.R1.email });
+  person('participant metadata', A.R2.id, { name: A.R2.name });
+  person('new_user_data', A.R2.id, { name: A.R2.name, movedtoexist: true });
+  person('profile_data', S.DONE.id, { name: S.DONE.name, email: S.DONE.email });
+  person('new_user_data', S.TODO.id, { name: S.TODO.name, email: S.TODO.email });
+  person('participant metadata', S.RESTORE.id, { name: S.RESTORE.name });
+  person('new_user_data', S.RESTORE.id, { name: S.RESTORE.name, movedtoexist: true });
+  person('participant metadata', S.LASTDAY.id, { name: S.LASTDAY.name });
+  person('participant metadata', S.LOST.id, { name: S.LOST.name });
+  person('participant metadata', S.OFFSLOT.id, { name: S.OFFSLOT.name });
+  person('participant metadata', S.FULL.id, { name: S.FULL.name });
+  await b.commit();
+
+  // Streak records (read only by the screen).
+  b = batch();
+  const sk = dqStreakCol();
+  const rec = (id: string, r: { first: number; cur: number; best: number; last: number; total: number; restores?: any[] }) =>
+    b.set(sk.doc(id), {
+      firststreakdate: d(r.first), currentstreak: r.cur, longeststreak: r.best, streakstartdate: d(Math.max(r.first, r.last - r.cur + 1)),
+      lastanswereddate: d(r.last), totalanswered: r.total, restores: r.restores ?? [], ...tag,
+    });
+  rec(S.DONE.id, { first: -40, cur: 5, best: 9, last: 0, total: 20 });
+  rec(S.TODO.id, { first: -4, cur: 3, best: 3, last: -2, total: 3 });
+  rec(S.RESTORE.id, { first: -30, cur: 4, best: 6, last: -5, total: 10, restores: [{ on: today, days: [d(-9)] }] });
+  rec(S.LASTDAY.id, { first: -20, cur: 2, best: 8, last: -7, total: 12 });
+  rec(S.LOST.id, { first: -60, cur: 7, best: 12, last: -9, total: 30 });
+  rec(S.OFFSLOT.id, { first: -45, cur: 7, best: 7, last: -8, total: 16 });
+  rec(S.FULL.id, { first: -30, cur: 4, best: 5, last: -5, total: 9, restores: [0, 1, 2, 3].map(() => ({ on: today, days: [] })) });
+  rec(S.ANYDAY.id, { first: -50, cur: 6, best: 6, last: -8, total: 15 });
+  rec(S.NOBODY.id, { first: -1, cur: 1, best: 1, last: -1, total: 1 });
+  b.set(sk.doc(S.BAD), { currentstreak: 2, ...tag });
+  for (let i = 0; i < S.BULK; i++) rec(S.bulk(i), { first: 0, cur: 1, best: 1, last: 0, total: 1 });
+  await b.commit();
+}
+
+/** Streak records in ciquestions/_streaks/responses that are NOT this run's and would be listed (lastanswereddate set). */
+export async function dqForeignStreakCount(): Promise<number> {
+  const all = await dqStreakCol().get();
+  return all.docs.filter((x: any) => {
+    const data = x.data() || {};
+    return data.testrunid !== RUN && typeof data.lastanswereddate === 'string' && data.lastanswereddate.trim() !== '';
+  }).length;
+}
+
+/** id → updateTime of this run's streak records (to prove the Streaks tab never writes). */
+export async function dqStreakUpdateTimes(): Promise<Record<string, string>> {
+  const s = await dqStreakCol().where('testrunid', '==', RUN).get();
+  return Object.fromEntries(s.docs.map((x: any) => [x.id, updateKey(x)]));
+}
+
+/** Removes the insight extras: this run's streak records and people docs (the questions go with the world). */
+async function clearDqInsights(): Promise<void> {
+  const db = dqDb();
+  const mine = await dqStreakCol().where('testrunid', '==', RUN).get().catch(() => ({ docs: [] as any[] }));
+  await Promise.all(mine.docs.map((x: any) => x.ref.delete().catch(() => undefined)));
+  for (const [col, ids] of Object.entries(dqInsightPeopleIds())) {
+    await Promise.all(ids.map(async id => {
+      const ref = db.collection(col).doc(id);
+      const snap = await ref.get().catch(() => null);
+      if (snap?.exists && (snap.data() || {})['testrunid'] === RUN) await ref.delete().catch(() => undefined);
+    }));
+  }
+}
+
+// 2026-12-10 (EDQ-15..17): writes made BEHIND the open page's back, so a case can tell when a re-read has landed (a
+// record or an answer appears or goes while the screen still shows the old read). This run's docs only — anyone
+// else's is never touched; clearDailyQuestionWorld removes what is left (the run-tagged records, the questions with
+// their answers). Never the reserved ciquestions/_streaks doc itself.
+
+/** One streak record in ciquestions/_streaks/responses (days relative to `today`, India, as in seedDailyQuestionInsights). */
+export async function dqBehindPutStreak(
+  today: string, id: string, r: { first: number; cur: number; best: number; last: number; total: number },
+): Promise<void> {
+  const d = (n: number) => dqDay(n, Date.parse(`${today}T12:00:00Z`) - 330 * 60_000, 330);
+  await dqStreakCol().doc(id).set({
+    firststreakdate: d(r.first), currentstreak: r.cur, longeststreak: r.best, streakstartdate: d(Math.max(r.first, r.last - r.cur + 1)),
+    lastanswereddate: d(r.last), totalanswered: r.total, restores: [], testrunid: RUN, _testdata: true,
+  });
+}
+
+/** Removes streak records — this run's only. */
+export async function dqBehindDropStreaks(ids: string[]): Promise<void> {
+  const col = dqStreakCol();
+  for (const id of ids) {
+    const snap = await col.doc(id).get();
+    if (snap.exists && (snap.data() || {})['testrunid'] === RUN) await col.doc(id).delete();
+  }
+}
+
+const dqBehindAnswers = (questionId: string) => {
+  if (!questionId || questionId === wsDq.streaksId) throw new Error('dqBehind*: never ciquestions/_streaks');
+  return dqDb().collection('ciquestions').doc(questionId).collection('responses');
+};
+
+/** A text answer (India 11:00 on `day`), run-tagged, to one of this run's questions. */
+export async function dqBehindPutTextAnswer(questionId: string, profileId: string, day: string): Promise<void> {
+  const T = seed.initAdmin().firestore.Timestamp;
+  await dqBehindAnswers(questionId).doc(profileId).set({
+    answertext: `EDQ behind answer ${RUN}`, type: 'text', answeredon: day, platform_name: 'eiflixweb',
+    createdat: T.fromMillis(dqIstAt(day, 11, 0)), testrunid: RUN, _testdata: true,
+  });
+}
+
+/** Removes answers of a question — this run's only. */
+export async function dqBehindDropAnswers(questionId: string, profileIds: string[]): Promise<void> {
+  const col = dqBehindAnswers(questionId);
+  for (const id of profileIds) {
+    const snap = await col.doc(id).get();
+    if (snap.exists && (snap.data() || {})['testrunid'] === RUN) await col.doc(id).delete();
+  }
 }
