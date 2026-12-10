@@ -13,6 +13,8 @@
 //           Mail template rail dot is NOT green — the old rule would have made it green from the stored text.
 //   WME-02  [CONTROL] a template saved for the workshop: the rail dot IS green, the note is still there, and the
 //           stored old values are untouched by opening the screen.
+//   WME-03  Save Settings after editing another message: the edit lands, and the stored old texts go back unchanged
+//           (the hidden mailTemplate group still loads them and buildPayload writes them back).
 //
 // Hooks — prefix `ws` (workshop-settingsv2.component.html): ws-mail-enrol-note is NEW with this change, so the
 // hub-ahead guard (scripts/readiness/landed-specs.cjs) skips this FILE on app branches without it. ws-mail-map,
@@ -27,7 +29,7 @@ import {
   workshopConfigStamp, cleanMailWorld,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
-import { db } from '../queue/support/firestore-admin';
+import { db, pollUntil } from '../queue/support/firestore-admin';
 
 const W = wsMail.workshopId;
 const NOTE = 'Sent to each person when they enrol. With no template chosen, no enrolment email is sent.';
@@ -76,6 +78,9 @@ test.describe('Workshop Settings — Mail template is the chosen enrolment email
     await expect(page.getByTestId('ws-mail-enrol-note'), 'WME-01: the Email template says what it is for').toHaveText(NOTE);
     await expect(page.getByTestId('ws-mail-template-pick'), 'WME-01 precondition: nothing chosen').not.toContainText(wsMail.names.welcome);
 
+    // [CONTROL] the selector form works: the same attribute selector finds a box that IS on the page, so the
+    // three zero-counts below mean "gone", not "selector never matches".
+    await expect(page.locator('textarea[formcontrolname="enrolledcongrats"]'), 'WME-01 control: a kept box is found this way').toHaveCount(1);
     const section = page.locator('#st-mail');
     for (const name of ['subject', 'description', 'liveCallText']) {
       await expect(section.locator(`textarea[formcontrolname="${name}"]`), `WME-01: the old "${name}" box is gone`).toHaveCount(0);
@@ -99,5 +104,25 @@ test.describe('Workshop Settings — Mail template is the chosen enrolment email
 
     const after = await workshopConfigStamp(W);
     expect(after.data?.mailTemplate, 'WME-02: the old texts are kept as stored').toEqual(OLD_MAIL);
+  });
+
+  test('WME-03 Save Settings with the old boxes hidden writes the stored old texts back unchanged', async ({ page }) => {
+    const congrats = `WME-03 congratulations ${W}`;
+    expect((await workshopConfigStamp(W)).data?.mailTemplate, 'WME-03 precondition: the old texts are stored').toEqual(OLD_MAIL);
+
+    await openMailSection(page);
+    const box = page.locator('textarea[formcontrolname="enrolledcongrats"]');
+    await box.scrollIntoViewIfNeeded();
+    await box.fill(congrats);
+    const save = page.getByTestId('ws-save-settings-93');
+    await expect(save, 'WME-03: editing a message makes the Settings bar dirty').toBeVisible();
+    await save.click();
+    await expect(page.getByTestId('ws-save-settings-93'), 'WME-03: the bar leaves the dirty state after saving').toHaveCount(0, { timeout: 30_000 });
+
+    // [ASSERT] the edit landed (positive control: the save really ran) …
+    const saved = await pollUntil(async () => (await workshopConfigStamp(W)).data, (d: any) => d?.enrolledcongrats === congrats,
+      { timeoutMs: 30_000, label: 'WME-03: the congratulations message is saved' });
+    // … and the hidden mail texts went back exactly as they were loaded: not dropped, not blanked.
+    expect(saved.mailTemplate, 'WME-03: the old texts survive a Settings save').toEqual(OLD_MAIL);
   });
 });
