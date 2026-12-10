@@ -35,7 +35,8 @@
 // `enr` (enroll dialog: enr-*). All long-landed; no new app hook.
 //
 // THE SEEDED WORLD (this file's own ids; nothing shared is changed except p2's delivery hold, restored after):
-//   workshopconfiguration/{W_ENROL_MAIL}  copy of W_INACTIVE, own title, no Slack channel, the old mailTemplate texts
+//   workshopconfiguration/{W_ENROL_MAIL}  copy of W_INACTIVE + W_DASH's challenges (the dashboard needs them), own
+//                                         title, no Slack channel, the old mailTemplate texts
 //   email templates/{WEE_READY}           active, approved, validated — {{name}} {{workshop}} {{workshop_link}} {{signoff}}
 //   email templates/{WEE_EDITED}          the same, but templatevalidated false (edited after approval)
 //   profile_data/{p2}.deliveryonhold      true for this file (the value before is put back)
@@ -121,8 +122,16 @@ let p2HoldBefore: unknown = undefined;
 async function seedWorld(): Promise<void> {
   const base: any = (await fsdb().collection('workshopconfiguration').doc(wsIds.W_INACTIVE).get()).data() || {};
   delete base.active;
+  // W_INACTIVE has NO challenges. The workshop dashboard assumes every workshop has them: with none, enrolling
+  // someone makes it throw "Cannot read properties of undefined (reading '0')" (workshop-dashboard.component.ts
+  // `this.workshopData?.challenges[...]`, engine `participant.challenges[...]`) — CI 2026-12-10, WEE-01/02. Real
+  // workshops carry challenges, so this one takes W_DASH's (the shape the dashboard specs run on).
+  const dash: any = (await fsdb().collection('workshopconfiguration').doc(wsIds.W_DASH).get()).data() || {};
+  if (!Array.isArray(dash.challenges) || !dash.challenges.length) {
+    throw new Error('WEE precondition: W_DASH must carry challenges (seed-workshops.js workshopChallenges)');
+  }
   await fsdb().collection('workshopconfiguration').doc(W).set({
-    ...base, docid: W, detailpage: { ...(base.detailpage || {}), title: TITLE },
+    ...base, docid: W, detailpage: { ...(base.detailpage || {}), title: TITLE }, challenges: dash.challenges,
     workshopactivitychannel: null, enrollwattimessage: 'WEE welcome', mailTemplate: OLD_MAIL,
     testrunid: RUN, _testdata: true,
   });
