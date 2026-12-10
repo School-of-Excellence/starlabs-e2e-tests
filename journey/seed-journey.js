@@ -425,6 +425,30 @@ async function seedJourney() {
     docid: `${TESTRUNID}_pf_slq`, profileid: `${TESTRUNID}_pf_slq`, name: `JCD Onboard Remark ${TESTRUNID}`,
     email: `${TESTRUNID}_pf_slq@example.com`, customerstatus: 'active', ...tag,
   });
+  //    JCD-08 "Onboarded this month" (starlabs-angular 2026-12-10 jc-dashboard-onboarded-this-month): every product
+  //    with onboarded == true and onboardedtime in the month counts, whatever its journeystatus now.
+  //      UP    onboarded a minute ago, later 'upgraded'   → MUST count (it was dropped before the fix)
+  //      LAST  onboarded 45 days ago                → never this month (negative control)
+  //      NOTON 'upgraded' but never onboarded       → never counts (negative control)
+  //    No productref, so no onboarding-by-product row moves (JCD-07). Each has its own named metadata so the
+  //    list can be searched; journey_to_pmd rewrites only these three people's status fields.
+  {
+    const ago = (ms) => T.fromMillis(Date.now() - ms);
+    const mon = (k, name, extra) => Promise.all([
+      db.collection('participantjourneyproduct').doc(`${TESTRUNID}_PJP_MON_${k}`).set({
+        docid: `${TESTRUNID}_PJP_MON_${k}`, profileid: `${TESTRUNID}_pf_mon_${k.toLowerCase()}`,
+        journeyref: journeyRef(ID.J1), paymentplan: 'full', purchasedate: ago(5 * 86400e3), ...extra, ...tag,
+      }),
+      db.collection('participant metadata').doc(`${TESTRUNID}_pf_mon_${k.toLowerCase()}`).set({
+        docid: `${TESTRUNID}_pf_mon_${k.toLowerCase()}`, profileid: `${TESTRUNID}_pf_mon_${k.toLowerCase()}`,
+        name, email: `${TESTRUNID}_pf_mon_${k.toLowerCase()}@example.com`, ...tag,
+      }, { merge: true }),
+    ]);
+    await mon('UP', `JCD Month Upgraded ${TESTRUNID}`, { journeystatus: 'upgraded', onboarded: true, onboardedtime: ago(60e3) });
+    await mon('LAST', `JCD Month Last ${TESTRUNID}`, { journeystatus: 'initiated', onboarded: true, onboardedtime: ago(45 * 86400e3), purchasedate: ago(60 * 86400e3) });
+    await mon('NOTON', `JCD Month NotOnboarded ${TESTRUNID}`, { journeystatus: 'upgraded', onboarded: false });
+  }
+
   //    The OnboardingRemark dialog reads classify/postmarkserver on open and indexes it (senders['senderemails']),
   //    so a missing doc throws. Merge, untagged — the same shape comms/seed-comms.js writes.
   await db.collection('classify').doc('postmarkserver').set({ servername: ['POSTMARK_STARLABS_TEST'] }, { merge: true });
@@ -672,6 +696,9 @@ async function seedJourney() {
 
   // 9) EV. PREP BOARD world (journey/jc-evprep-board.spec.ts, EVP-*) — own run tag, see seedEvprep() ===
   await seedEvprep(db, T);
+
+  // 9b) OVERALL PARTICIPANTS coaching Live pill + ⋯ View details (coach-dashboards JCD-09) — own run tag ====
+  await seedCoachLive(db, T);
 
   // 10) A NAMELESS journey doc (JP-02b, 2026-11-19): legacy / partial data with no `journey` field. Every journey
   //     screen in this suite now renders with one present — the Add-journey duplicate check and the sales-dashboard
@@ -998,6 +1025,37 @@ const SEEDED = [
 // does NOT stamp testrunid — so the testrunid teardown would miss them. We sweep these by profileid.
 const APP_WRITE_PROFILEIDS = [PF.p0, PF.p1];
 
+// OVERALL PARTICIPANTS coaching call "Live" world (JCD-09; starlabs-angular 2026-12-10 specialist-onboarding-mark journal,
+// "Overall Participants: Live pill + ⋯ → View details"). Rule under test (isCoachLive): the participant's latest
+// coaching appointment (journeycoach true, no onboarding field, not cancelled) has started, has not ended, and is not
+// attended. OWN TAG (`<run>_live`): JCH-12's oracle counts every attended appointment tagged with the journey run, and
+// the ATTENDED control below must not move it. Hosts = the admin, so no JC Health coach-scoped figure moves either.
+//   NOW   started 5 min ago, ends in 25 min, unmarked   → Live; View details offers Update Status, no Cancel
+//   NEXT  tomorrow                                     → not Live (negative control); View details: no Update Status
+//   DONE  started 5 min ago, ends in 25 min, ATTENDED  → not Live (negative control)
+const LIVE_RUN = `${TESTRUNID}_live`;
+const LIVE_PEOPLE = ['NOW', 'NEXT', 'DONE'];
+const livePf = (k) => `${LIVE_RUN}_pf_${k.toLowerCase()}`;
+const liveName = (k) => `JCD Coach ${k[0]}${k.slice(1).toLowerCase()} ${TESTRUNID}`;
+const LIVE_SEEDED = ['participant metadata', 'appointments'];
+
+async function seedCoachLive(db, T) {
+  const tag = TAG(LIVE_RUN);
+  const at = (minFromNow) => T.fromMillis(Date.now() + minFromNow * 60e3);
+  const appt = { NOW: [-5, 25, false], NEXT: [24 * 60, 24 * 60 + 30, false], DONE: [-5, 25, true] };
+  for (const k of LIVE_PEOPLE) {
+    await db.collection('participant metadata').doc(livePf(k)).set({
+      docid: livePf(k), profileid: livePf(k), name: liveName(k), email: `${livePf(k)}@example.com`, customerstatus: 'active', ...tag,
+    }, { merge: true });
+    const [s, e, attended] = appt[k];
+    await db.collection('appointments').doc(`${LIVE_RUN}_APT_${k}`).set({
+      docid: `${LIVE_RUN}_APT_${k}`, journeycoach: true, profileid: livePf(k),
+      bookedby: db.collection('profile_data').doc(livePf(k)), hosts: [db.collection('profile_data').doc(PF.admin)],
+      starttime: at(s), endtime: at(e), attended, cancelled: false, created: at(-60), ...tag,
+    });
+  }
+}
+
 async function teardownJourney() {
   const admin = initAdminAuto();
   const db = admin.firestore();
@@ -1005,6 +1063,7 @@ async function teardownJourney() {
     + await seed.teardownCollections(db, FTO_SEEDED, FTO_RUN)
     + await seed.teardownCollections(db, DDC_SEEDED, DDC_RUN)
     + await seed.teardownCollections(db, EVP_SEEDED, EVP_RUN)
+    + await seed.teardownCollections(db, LIVE_SEEDED, LIVE_RUN)
     + await seed.teardownCollections(db, ['journey'], JNL_RUN);
 
   // APP-written docs (no testrunid) — delete by their natural key (profileid). Covers JP-06's new
@@ -1037,7 +1096,7 @@ async function teardownJourney() {
   return n + appDeleted;
 }
 
-module.exports = { TESTRUNID, ID, PF, EMAIL, PID, PID_ONB: PF.p1, ROUTES, SEEDED, FTO_RUN, FTO, DDC_RUN, DDC, EVP_RUN, EVP, seedJourney, teardownJourney };
+module.exports = { TESTRUNID, ID, PF, EMAIL, PID, PID_ONB: PF.p1, ROUTES, SEEDED, FTO_RUN, FTO, DDC_RUN, DDC, EVP_RUN, EVP, LIVE_RUN, seedJourney, teardownJourney };
 
 if (require.main === module) {
   const mode = process.argv[2];
