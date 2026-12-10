@@ -331,6 +331,84 @@ test.describe('Journey — coach dashboards (real UI, anti-circular)', () => {
     await open(row.getByTestId('jcd-onb-cell-notassured'), 'Not Assured');
     await expect(person, 'JCD-07: an assured sale is never Not assured').toHaveCount(0);
   });
+  // JCD-08 — "Onboarded this month" counts EVERY product marked onboarded in the month, whatever its journeystatus now
+  // (starlabs-angular 2026-12-10 jc-dashboard-onboarded-this-month: a product set to 'upgraded' after onboarding used to
+  // drop out). SEEDED (seed-journey.js, PJP_MON_*): UP onboarded a minute ago and now 'upgraded' — must count; LAST
+  // onboarded 45 days ago and NOTON never onboarded — negative controls. ORACLE: the tile is re-derived from every
+  // participantjourneyproduct with a payment plan through the Admin SDK (the same docs the app streams).
+  test('JCD-08 Onboarded this month counts a product onboarded this month even after it was upgraded', async ({ page }) => {
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+    const pjps = (await queryWhere('participantjourneyproduct', [['onboarded', '==', true]])) as any[];
+    const expected = pjps.filter((d) => d.paymentplan != null && d.onboardedtime
+      && d.onboardedtime.toDate() >= monthStart && d.onboardedtime.toDate() <= monthEnd);
+    const up = expected.find((d) => d.id === `${RUN}_PJP_MON_UP`);
+    expect(up?.journeystatus, 'JCD-08 precondition: UP is onboarded this month and now upgraded').toBe('upgraded');
+    expect(expected.some((d) => d.id === `${RUN}_PJP_MON_LAST`), 'JCD-08 precondition: LAST is outside the month').toBe(false);
+
+    await loginAsJourneyAdmin(page);
+    await page.goto('/JourneycoachDashboard-new', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('app-journeycoach-dashboard')).toBeAttached({ timeout: 30_000 });
+    const tile = page.getByTestId('jcd-div-034');
+    await expect(tile.locator('.v'), 'JCD-08: the tile counts every product onboarded this month').toHaveText(String(expected.length), { timeout: 60_000 });
+
+    await tile.click();
+    // the app titles this list 'Onboared' (sic) — matched as written
+    await expect(page.locator('h2.jcd-table-title')).toContainText('Onboared', { timeout: 30_000 });
+    const rows = page.locator('tr.jcd-tr');
+    const search = page.getByTestId('jcd-inp-133');
+    await search.fill(`JCD Month Upgraded ${RUN}`);
+    await expect(rows.filter({ hasText: `JCD Month Upgraded ${RUN}` }), 'JCD-08: the upgraded product is listed').toHaveCount(1, { timeout: 30_000 });
+    await search.fill(`JCD Month Last ${RUN}`);
+    await expect(rows.filter({ hasText: `JCD Month Last ${RUN}` }), 'JCD-08: onboarded last month — not listed').toHaveCount(0);
+    await search.fill(`JCD Month NotOnboarded ${RUN}`);
+    await expect(rows.filter({ hasText: `JCD Month NotOnboarded ${RUN}` }), 'JCD-08: never onboarded — not listed').toHaveCount(0);
+  });
+
+  // JCD-09 — Overall Participants: a "Live" pill while the participant's coaching call is running, and ⋯ → View details
+  // opens the appointment detail dialog with Update Status once the call has started and never Cancel (starlabs-angular
+  // 2026-12-10 specialist-onboarding-mark journal). SEEDED (seedCoachLive, own tag): NOW is running and unmarked;
+  // NEXT is tomorrow and DONE is running but already attended — the two negative controls. The pill and the dialog's
+  // buttons are the app's decision from the appointment times and flags; the seed writes only the appointments.
+  test('JCD-09 Overall Participants shows Live only for a running, unmarked coaching call; View details offers Update Status and no Cancel', async ({ page }) => {
+    await loginAsJourneyAdmin(page);
+    await page.goto('/JourneycoachDashboard-new', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('app-journeycoach-dashboard')).toBeAttached({ timeout: 30_000 });
+    await page.getByTestId('jcd-div-040').click();
+    await expect(page.locator('h2.jcd-table-title')).toContainText('Overall Participants', { timeout: 30_000 });
+    const search = page.getByTestId('jcd-inp-133');
+    const rows = page.locator('tr.jcd-tr');
+    const only = async (name: string) => {
+      await search.fill(name);
+      const row = rows.filter({ hasText: name });
+      await expect(row, `JCD-09: ${name} is listed`).toHaveCount(1, { timeout: 60_000 });
+      return row;
+    };
+
+    const now = await only(`JCD Coach Now ${RUN}`);
+    await expect(now.getByTestId('jcd-span-coach-live'), 'JCD-09: the running, unmarked call is Live').toBeVisible({ timeout: 30_000 });
+    await now.getByTestId('jcd-btn-coach-menu').click();
+    await page.getByTestId('jcd-btn-coach-details').click();
+    await expect(page.getByTestId('ad-update-status-2'), 'JCD-09: Update Status is offered once the call has started').toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('ad-cancel-1'), 'JCD-09: no Cancel from this screen').toHaveCount(0);
+    await page.getByTestId('ad-close-3').click();
+    await expect(page.getByTestId('ad-close-3')).toHaveCount(0);
+
+    const next = await only(`JCD Coach Next ${RUN}`);
+    await expect(next.getByTestId('jcd-btn-coach-menu'), 'JCD-09: a booked call has the ⋯ menu').toBeVisible();
+    await expect(next.getByTestId('jcd-span-coach-live'), 'JCD-09: a call tomorrow is not Live').toHaveCount(0);
+    await next.getByTestId('jcd-btn-coach-menu').click();
+    await page.getByTestId('jcd-btn-coach-details').click();
+    await expect(page.getByTestId('ad-close-3')).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId('ad-update-status-2'), 'JCD-09: no Update Status before the call starts').toHaveCount(0);
+    await expect(page.getByTestId('ad-cancel-1'), 'JCD-09: still no Cancel from this screen').toHaveCount(0);
+    await page.getByTestId('ad-close-3').click();
+
+    const done = await only(`JCD Coach Done ${RUN}`);
+    await expect(done.getByTestId('jcd-span-coach-live'), 'JCD-09: an attended call is not Live, even while its slot runs').toHaveCount(0);
+  });
+
   // 2026-11-20 (starlabs-angular specs/journals/2026-11-20-jc-health-filters-hq-followup-done.md): name search + .xlsx
   // Export on every Onboarding-tab list dialog (prefix jcd) and the Crossover metrics dialog (prefix jcomd —
   // CrossOverMetricsDialogComponent). The shared drill search/export is driven on JC Health (coach-health JCH-18);
