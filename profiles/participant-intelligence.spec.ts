@@ -38,16 +38,23 @@
 //     not in every as unique names, select + Communication menu, never sent). PI-21 product subscription
 //     (its own four people — see PSUB in the seed). PI-22 soft delete: the doc stays, flagged isdeleted.
 //
+// 2026-12-11 (starlabs-angular specs/journals/2026-12-08-pi-event-queue-filters.md; hub journal
+// 2026-12-11-pi-fetch-lastevent-extend.md): event / queue / product-subscription data now loads only behind ONE
+// Fetch at the top of the rail — an unfetched group is SKIPPED (chip "(fetch to apply)"), never "matches nobody".
+// PI-08 (Confirmed) and PI-21 (product subscription) press Fetch. PI-23 Requested + the fetch bar's states,
+// PI-24 last event attended (option + date range), PI-25 the extend dialog's Participant Analytics checks and
+// its write (its own PEXT world; the extend log + the product update are read back through the admin oracle).
+//
 // NOT DRIVEN (registered in PI-ADDR1, see there): ATC / uP! / CPM count conditions and the subscription
 // date-range picker. NOT SEEDED on purpose: queue tokens (the queue suite's data — onQueueStageChange fires
 // on every queue_token write), so the queue section's switch is covered, its narrowing is not.
 import { test, expect, Page, Locator } from '@playwright/test';
 import { installProfileStubs, loginAsProfileAdmin } from './support/profiles';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
-import { getDoc, pollUntil, db } from '../queue/support/firestore-admin';
+import { getDoc, pollUntil, queryWhere, db } from '../queue/support/firestore-admin';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { ID, PI, PI_NAME, PI_SEARCH, PSUB_NAME, PSUB_SEARCH, PF, TESTRUNID, resetPiMutables } = require('./seed-profiles');
+const { ID, PI, PI_NAME, PI_SEARCH, PSUB_NAME, PSUB_SEARCH, PEXT, PEXT_NAME, PEXT_SEARCH, PEXT_PJP, PF, TESTRUNID, resetPiMutables, resetPextWorld } = require('./seed-profiles');
 
 const N = PI_NAME as Record<string, string>;
 const TOLERATE = [/requires an index/i];
@@ -100,6 +107,10 @@ async function select(page: Page, name: string) {
   await cb.locator('xpath=..').click();
   await expect(cb).toBeChecked();
 }
+
+/** A day relative to today: M/D/YYYY for the rail's Material date inputs (native adapter), yyyy-mm-dd for <input type=date>. */
+const mdy = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; };
+const ymd = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
 test.describe('Participant Intelligence — v5 screen against the seeded PI world (filters, insights, audiences, tags, bulk scope)', () => {
   let guard: ConsoleGuard;
@@ -363,6 +374,11 @@ test.describe('Participant Intelligence — v5 screen against the seeded PI worl
 
     await sec.getByTestId('pi-filter-event-confirmed').click();
     await expect(sec.locator('.sec-label')).toHaveText('Event · Confirmed');
+    // requests load only behind the rail's Fetch: until then the group is skipped, not "nobody"
+    await expect(sec.getByTestId('pi-filter-event-needs-fetch')).toBeVisible();
+    await expectCount(page, 6);
+    await page.getByTestId('pi-filter-fetch').click();
+    await expect(page.getByTestId('pi-filter-fetched'), 'PI-08: Fetch loaded the requests').toBeVisible({ timeout: 30_000 });
     await expectCount(page, 1);
     await expectRows(page, [N.DE]); // Echo's request is pending; Alpha / Bravo only attended
     await expect(shared.locator('.opt-count')).toHaveText('(1)');
@@ -870,11 +886,14 @@ test.describe('Participant Intelligence — v5 screen against the seeded PI worl
     await page.getByTestId('pi-filter-psub-relation-option').filter({ hasText: exact('Start between') }).click();
 
     // the app's native date adapter reads M/D/YYYY; the seed dated the docs relative to today
-    const day = (offset: number) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear()}`; };
-    await page.getByTestId('pi-filter-psub-from').fill(day(-15));
+    await page.getByTestId('pi-filter-psub-from').fill(mdy(-15));
     await page.getByTestId('pi-filter-psub-from').press('Tab');
-    await page.getByTestId('pi-filter-psub-to').fill(day(-5));
+    await page.getByTestId('pi-filter-psub-to').fill(mdy(-5));
     await page.getByTestId('pi-filter-psub-to').press('Tab');
+    // the product's docs load only behind the rail's Fetch — until then nothing narrows
+    await expect(page.getByTestId('pi-filter-fetch-needs')).toHaveText('product subscription');
+    await expectCount(page, 4);
+    await page.getByTestId('pi-filter-fetch').click();
 
     // Alpha (starts -10) and Delta (two docs, -8 and -12 → one row); Bravo's doc is Cancelled, Charlie's starts -40
     await expectRows(page, [PSUB_NAME.A, PSUB_NAME.D]);
@@ -916,6 +935,146 @@ test.describe('Participant Intelligence — v5 screen against the seeded PI worl
     await page.getByTestId('pi-rail-saved-manage').click();
     await expect(row(N.SQ), 'PI-22: the dialog loaded').toHaveCount(1);
     await expect(row(N.SQ_DEL), 'PI-22: a soft-deleted filter is skipped on load').toHaveCount(0);
+  });
+
+  test('PI-23 Requested waits for the rail\'s Fetch, then keeps only the requested person; the bar goes idle → Fetch → Data fetched → Refetch', async ({ page }) => {
+    await open(page);
+    await narrow(page);
+    await expect(page.getByTestId('pi-filter-fetch-idle'), 'PI-23: nothing named yet → nothing to fetch').toBeVisible();
+    const sec = section(page, /^Event · /);
+    await sec.locator('.sec-head').click();
+    await sec.getByTestId('pi-filter-event-search').fill(PI_SEARCH);
+    const shared = sec.getByTestId('pi-filter-option').filter({ hasText: N.EV_SHARED });
+    await include(shared);
+    await expectCount(page, 2); // Attended needs no fetch: Alpha + Bravo
+    await expect(page.getByTestId('pi-filter-fetch-needs'), 'PI-23: the merged option names two event ids').toHaveText('2 events');
+    await expect(sec.getByTestId('pi-filter-event-needs-fetch'), 'PI-23: Attended applies without Fetch').toHaveCount(0);
+
+    await sec.getByTestId('pi-filter-event-requested').click();
+    await expect(sec.locator('.sec-label')).toHaveText('Event · Requested');
+    await expect(sec.getByTestId('pi-filter-event-needs-fetch')).toBeVisible();
+    await expect(chip(page, `Requested for: ${N.EV_SHARED} (fetch to apply)`)).toHaveCount(1);
+    await expectCount(page, 6); // skipped until fetched — never "nobody"
+
+    await page.getByTestId('pi-filter-fetch').click();
+    await expect(page.getByTestId('pi-filter-fetched')).toBeVisible({ timeout: 30_000 });
+    await expect(sec.getByTestId('pi-filter-event-needs-fetch')).toHaveCount(0);
+    // Foxtrot's request is 'requested'; Echo's is 'pending' and Delta's 'approved' — both stay out
+    await expectRows(page, [N.FX]);
+    await expect(chip(page, '(fetch to apply)'), 'PI-23: fetched → the chip applies').toHaveCount(0);
+
+    await page.getByTestId('pi-filter-refetch').click();
+    await expect(page.getByTestId('pi-filter-fetched'), 'PI-23: Refetch returns to Data fetched').toBeVisible({ timeout: 30_000 });
+    await expectRows(page, [N.FX]);
+  });
+
+  test('PI-24 Last event attended matches only each person\'s LATEST event, and its date range keeps last events inside it', async ({ page }) => {
+    await open(page);
+    await narrow(page);
+    const sec = section(page, /^Last event attended/);
+    await sec.locator('.sec-head').click();
+    await expect(sec.getByTestId('pi-filter-lastevent-range')).toBeVisible();
+    await sec.getByTestId('pi-filter-lastevent-search').fill(PI_SEARCH);
+    const shared = sec.getByTestId('pi-filter-option').filter({ hasText: N.EV_SHARED });
+    // Alpha attended the shared event but later the (unlisted) late one; Charlie's last is the solo event
+    await expect(shared.locator('.opt-count'), 'PI-24: only Bravo\'s LAST event is the shared one').toHaveText('(1)');
+    await include(shared);
+    await expectRows(page, [N.BR]);
+    await expect(chip(page, `Last event: ${N.EV_SHARED}`)).toHaveCount(1);
+    await include(shared); // clicking the active pill clears it
+    await expectCount(page, 6);
+
+    // last events: Alpha -2 days (late), Bravo -5 (shared new), Charlie -10 (solo); the rest attended nothing
+    await sec.getByTestId('pi-filter-lastevent-from').fill(mdy(-7));
+    await sec.getByTestId('pi-filter-lastevent-from').press('Tab');
+    await sec.getByTestId('pi-filter-lastevent-to').fill(mdy(-3));
+    await sec.getByTestId('pi-filter-lastevent-to').press('Tab');
+    await expectRows(page, [N.BR]);
+    await expect(chip(page, 'Last event:')).toHaveCount(1);
+    await sec.getByTestId('pi-filter-lastevent-from').fill(mdy(-12));
+    await sec.getByTestId('pi-filter-lastevent-from').press('Tab');
+    await expectRows(page, [N.BR, N.CH]);
+  });
+
+  test('PI-25 Extend subscription: rows only for people with a subscription, Participant Analytics\' attention checks gate Extend, and the write lands on the ticked purchases only', async ({ page }) => {
+    await resetPextWorld(db());
+    const reason = `e2e goodwill ${TESTRUNID} ${Date.now()}`;
+    await open(page);
+    await topSearch(page).fill(PEXT_SEARCH);
+    await expectCount(page, 4);
+    for (const k of ['A', 'B', 'C', 'D']) await select(page, PEXT_NAME[k]);
+    const dlg = page.locator('app-subscription-dialog');
+    const openDialog = async () => {
+      await page.getByTestId('pi-bulk-upd').click();
+      await page.getByTestId('pi-bulk-subscription').click();
+      await expect(dlg).toBeVisible();
+    };
+
+    await openDialog();
+    await expect(dlg.getByTestId('pi-extend-count')).toHaveText(/^\s*3 of 3 participants ticked\.\s*$/);
+    await expect(dlg.getByTestId('pi-extend-skipped'), 'PI-25: the discontinued person is left out')
+      .toContainText('1 selected participant has no subscription to extend');
+    await expect(dlg.getByTestId('pi-extend-row')).toHaveCount(3);
+    await dlg.getByTestId('pi-extend-close').click();
+    await expect(dlg).toHaveCount(0);
+    await openDialog();
+    await dlg.getByTestId('pi-extend-cancel').click();
+    await expect(dlg).toHaveCount(0);
+
+    await openDialog();
+    const row = (k: string) => dlg.getByTestId('pi-extend-row').filter({ hasText: PEXT_NAME[k] });
+    const attention = dlg.getByTestId('pi-extend-attention');
+    const confirm = dlg.getByTestId('pi-extend-confirm');
+    // Duration (3 months by default): Charlie has no current end to add months to
+    await expect(dlg.getByTestId('pi-extend-mode-duration')).toHaveClass(/\bon\b/);
+    await expect(dlg.getByTestId('pi-extend-months')).toHaveValue('3');
+    await dlg.getByTestId('pi-extend-months').fill('2');
+    await expect(attention).toContainText('1 ticked participant needs attention');
+    await dlg.getByTestId('pi-extend-attention-only').click();
+    await expect(dlg.getByTestId('pi-extend-row'), 'PI-25: Show only these').toHaveCount(1);
+    await expect(row('C')).toHaveCount(1);
+    await dlg.getByTestId('pi-extend-attention-only').click();
+    await expect(dlg.getByTestId('pi-extend-row')).toHaveCount(3);
+    await dlg.getByTestId('pi-extend-attention-untick').click();
+    await expect(dlg.getByTestId('pi-extend-count')).toHaveText(/^\s*2 of 3 participants ticked\.\s*$/);
+    await expect(attention).toHaveCount(0);
+    await expect(confirm, 'PI-25: no reason yet').toBeDisabled();
+    await dlg.getByTestId('pi-extend-select-all').click();
+    await expect(dlg.getByTestId('pi-extend-count')).toHaveText(/^\s*3 of 3 participants ticked\.\s*$/);
+
+    // Fixed date: a date before Alpha's current end (+60 days) would SHORTEN it → flagged, with Charlie
+    await dlg.getByTestId('pi-extend-mode-date').click();
+    await dlg.getByTestId('pi-extend-date').fill(ymd(30));
+    await expect(attention).toContainText('2 ticked participants need attention');
+    await dlg.getByTestId('pi-extend-reason').fill(reason);
+    await expect(confirm, 'PI-25: blocked while a ticked row needs attention').toBeDisabled();
+    await dlg.getByTestId('pi-extend-date').fill(ymd(90));
+    await expect(attention).toContainText('1 ticked participant needs attention');
+    await row('C').getByTestId('pi-extend-row-check').click();
+    await expect(attention).toHaveCount(0);
+    await expect(confirm).toBeEnabled();
+    await expect(confirm).toContainText('Extend 2');
+    await confirm.click();
+    await expect(dlg).toHaveCount(0);
+    await expect(page.locator('mat-snack-bar-container'), 'PI-25: the snack counts the extended and the left out')
+      .toContainText('Extended subscription for 2 participants (2 left out)', { timeout: 30_000 });
+
+    // ORACLE: the purchases (not the screen) — Alpha and Bravo moved to ~+90 days, Charlie untouched
+    const near90 = (x: any) => {
+      const t = x?.subscriptionend?.toDate?.()?.getTime?.();
+      return !!t && t > Date.now() + 89 * 86400e3 && t < Date.now() + 91.5 * 86400e3;
+    };
+    for (const k of ['A', 'B']) {
+      const d = await pollUntil(() => getDoc('participantjourneyproduct', PEXT_PJP[k]), (x) => near90(x) && x?.extendreason === reason,
+        { label: `PI-25: ${k}'s purchase extended`, timeoutMs: 30_000 });
+      expect(d!.journeystatus, `PI-25: ${k} ends in the future → ongoing`).toBe('ongoing');
+    }
+    const c = await getDoc('participantjourneyproduct', PEXT_PJP.C);
+    expect(c!.extendreason, 'PI-25: the unticked row is not written').toBeUndefined();
+    expect(c!.subscriptionend ?? null, 'PI-25: Charlie keeps no end date').toBeNull();
+    const logs = (await queryWhere('subscription extend log', [['extendreason', '==', reason]])) as any[];
+    expect(logs.map((l) => l.profileid).sort(), 'PI-25: one log copy per extended purchase, written before the update')
+      .toEqual([PEXT.A, PEXT.B].sort());
   });
 });
 
@@ -971,4 +1130,15 @@ test.fixme('PI-ADDR3 2026-10-21 controls addressable (deferred behavioral)', asy
   expect(page.getByTestId('pi-pipe-wati-messages')).toBeTruthy();
   expect(page.getByTestId('pi-pipe-broadcast')).toBeTruthy();
   expect(page.getByTestId('pi-pipe-wati-config')).toBeTruthy();
+});
+
+// PI-ADDR4 — 2026-12-11 fetch-bar states no case can hold: Fetching… is transient (the emulator answers in
+// milliseconds), the error needs a failing read (or a missing index the emulator never asks for), and the
+// queue section's "press Fetch" needs a ticked queue — queue tokens are not seeded here (see the header).
+test.fixme('PI-ADDR4 transient / unseeded fetch-bar states addressable (deferred behavioral)', async ({ page }) => {
+  await page.goto('/participant-intelligence', { waitUntil: 'domcontentloaded' });
+  expect(page.getByTestId('pi-filter-fetching')).toBeTruthy();
+  expect(page.getByTestId('pi-filter-fetch-error')).toBeTruthy();
+  expect(page.getByTestId('pi-filter-queue-needs-fetch')).toBeTruthy();
+  expect(page.getByTestId('pi-filter-fetch-bar')).toBeTruthy();
 });
