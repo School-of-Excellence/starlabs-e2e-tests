@@ -101,12 +101,12 @@ const UP_LIFE_REPORT_FORMID = 'QundpMXgXlXiCJYZ7WU4';
 // search narrows the (shared-project) table to exactly this world.
 //
 //            customer      watson     onboarded  dob          productevent  consumed   unconsumed tags
-//   Alpha    active        regular    (missing)  (missing)    shared OLD    -          -          HELD
+//   Alpha    active        regular    (missing)  (missing)    shared OLD+LATE -        -          HELD  (last event = LATE)
 //   Bravo    active        regular    false      30y          shared NEW    P1,P1      -          HELD
 //   Charlie  non active    regular    (missing)  50y          solo          P1         -          KEEP
 //   Delta    (missing)     regular    (missing)  (missing)    -             -          -          -     (approved request, shared OLD)
 //   Echo     discontinued  (missing)  (missing)  (missing)    -             -          P1         -     (PENDING request, shared NEW)
-//   Foxtrot  non active    (missing)  true       'not-a-date' -             -          -          -
+//   Foxtrot  non active    (missing)  true       'not-a-date' -             -          -          -     (REQUESTED request, shared OLD)
 //
 // Each rule the spec asserts has a member of this table that it must drop (see the journal).
 // NOT seeded on purpose: queue_token / queue generation (the queue suite's data; onQueueStageChange fires
@@ -121,6 +121,8 @@ const PI = {
   EV_SOLO: `${TESTRUNID}_PI_EV_solo`,        // a different name → its own option (the negative)
   EPR_OK: `${TESTRUNID}_PI_EPR_delta_ok`,     // approved → Delta counts as Confirmed
   EPR_PEND: `${TESTRUNID}_PI_EPR_echo_pend`,  // pending  → Echo must NOT count as Confirmed
+  EPR_REQ: `${TESTRUNID}_PI_EPR_fox_req`,     // 'requested' → Foxtrot is the one Requested person (PI-23)
+  EV_LATE: `${TESTRUNID}_PI_EV_late`,        // Alpha's LATER event, named outside PI_SEARCH (PI-24 last event)
   TAG_HELD: `${TESTRUNID}_PI_TAG_held`,       // on Alpha + Bravo — the remove-from-all → delete flow
   TAG_KEEP: `${TESTRUNID}_PI_TAG_keep`,       // on Charlie — must survive TAG_HELD's removal
   LIST: `${TESTRUNID}_PI_LIST`,               // [Alpha, Charlie]
@@ -157,6 +159,56 @@ const PI_NAME = {
 const PSUB_SEARCH = `PSUB-${TESTRUNID}-`;
 const PSUB = { A: `${TESTRUNID}_psub_a`, B: `${TESTRUNID}_psub_b`, C: `${TESTRUNID}_psub_c`, D: `${TESTRUNID}_psub_d` };
 const PSUB_NAME = { A: `${PSUB_SEARCH}Alpha`, B: `${PSUB_SEARCH}Bravo`, C: `${PSUB_SEARCH}Charlie`, D: `${PSUB_SEARCH}Delta` };
+
+// ---- Extend subscription world (PI-25) — its OWN four people. ----------------------------------------
+// Extend writes `participantjourneyproduct`, and journey_to_pmd rewrites the person's metadata from ALL their
+// journey products on every such write — so each person has exactly one journeyref'd product, and the
+// metadata below is what that function computes from it (the seed writes both; the function then writes the
+// same values). The dialog reads the end date from metadata and the purchase id from purchaseref (active) or
+// lastsubscribedpurchaseref (non active).
+//            product (J1)                 → metadata           dialog
+//   Alpha    ongoing, ends in 60 days     → active             row; end +60d (a fixed date before it is flagged)
+//   Bravo    completed, ended 10 days ago → non active         row; end -10d
+//   Charlie  completed, NO end date       → non active         row; no current end → always needs attention
+//   Delta    cancelled                    → discontinued       left out ("no subscription to extend")
+const PEXT_SEARCH = `PEXT-${TESTRUNID}-`;
+const PEXT = { A: `${TESTRUNID}_pext_a`, B: `${TESTRUNID}_pext_b`, C: `${TESTRUNID}_pext_c`, D: `${TESTRUNID}_pext_d` };
+const PEXT_NAME = { A: `${PEXT_SEARCH}Alpha`, B: `${PEXT_SEARCH}Bravo`, C: `${PEXT_SEARCH}Charlie`, D: `${PEXT_SEARCH}Delta` };
+const PEXT_PJP = { A: `${TESTRUNID}_pext_pjp_a`, B: `${TESTRUNID}_pext_pjp_b`, C: `${TESTRUNID}_pext_pjp_c`, D: `${TESTRUNID}_pext_pjp_d` };
+const PEXT_DAYS = { A: 60, B: -10 }; // subscriptionend, days from the seed run (noon local)
+
+/** (Re)set the extend world — the case calls it first, since a successful extend moves Alpha / Bravo on. */
+async function resetPextWorld(db) {
+  const tag = TAG(TESTRUNID);
+  const dayAt = (offset) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + offset); return d; };
+  const j1 = db.collection('journey').doc(ID.J1);
+  const pjpRef = (k) => db.collection('participantjourneyproduct').doc(PEXT_PJP[k]);
+  const start = dayAt(-300);
+  const end = { A: dayAt(PEXT_DAYS.A), B: dayAt(PEXT_DAYS.B), C: null, D: dayAt(-100) };
+  const status = { A: 'ongoing', B: 'completed', C: 'completed', D: 'cancelled' };
+  const meta = {
+    A: { customerstatus: 'active', activejourney: ID.J1, purchasedate: start, subscriptionstart: start, subscriptionend: end.A, purchaseref: pjpRef('A') },
+    B: { customerstatus: 'non active', participantmode: 'Exploration Mode', lastcompletedjourney: ID.J1, lastsubscriptionstart: start, lastsubscriptionend: end.B, lastsubscribedpurchaseref: pjpRef('B') },
+    C: { customerstatus: 'non active', participantmode: 'Exploration Mode', lastcompletedjourney: ID.J1, lastsubscriptionstart: start, lastsubscriptionend: null, lastsubscribedpurchaseref: pjpRef('C') },
+    D: { customerstatus: 'discontinued', participantmode: null, lastsubscribedjourney: ID.J1, lastsubscriptionstart: start, lastsubscriptionend: end.D },
+  };
+  const blank = {
+    activejourney: null, subscriptionstart: null, subscriptionend: null, lastcompletedjourney: null, lastsubscribedjourney: null,
+    lastsubscriptionstart: null, lastsubscriptionend: null, purchasedate: null, purchaseref: null, lastsubscribedpurchaseref: null,
+  };
+  for (const k of ['A', 'B', 'C', 'D']) {
+    await db.collection('participant metadata').doc(PEXT[k]).set({
+      docid: PEXT[k], profileid: PEXT[k], name: PEXT_NAME[k], email: `pext-${k.toLowerCase()}+${TESTRUNID}@example.com`,
+      phonenumber: '9999000070', countrycode: '+91', participantmode: 'Discovery Mode',
+      activeproduct: [], consumedproducts: [], unconsumedproducts: [], profiletags: [], remarks: [], productevent: {},
+      atccount: null, atcmodel: null, ...blank, ...meta[k], ...tag,
+    });
+    await pjpRef(k).set({
+      docid: PEXT_PJP[k], profileid: PEXT[k], journeyref: j1, journeystatus: status[k],
+      purchasedate: start, subscriptionstart: start, subscriptionend: end[k], onboarded: true, ...tag,
+    });
+  }
+}
 
 /** A date of birth exactly `years` years and 10 days ago (clear of the birthday boundary). */
 function piDob(years) {
@@ -214,7 +266,9 @@ async function seedPiWorld(db) {
   });
   // customerstatus / financialstatus / currentjourneyonboarded / dateofbirth are OMITTED where the table
   // above says "(missing)" — the screen maps a missing field to 'none' / null, which is what the rules read.
-  await person('AL', { customerstatus: 'active', financialstatus: 'regular', productevent: { [ID.P1]: [PI.EV_OLD] } });
+  // Alpha also attended EV_LATE (2 days ago, after the shared event) — so her LAST event is not the shared one
+  // (PI-24). EV_LATE's name is outside PI_SEARCH, so PI-08's event search never lists it.
+  await person('AL', { customerstatus: 'active', financialstatus: 'regular', productevent: { [ID.P1]: [PI.EV_OLD, PI.EV_LATE] } });
   await person('BR', {
     customerstatus: 'active', financialstatus: 'regular', currentjourneyonboarded: false, dateofbirth: piDob(30),
     productevent: { [ID.P1]: [PI.EV_NEW] }, consumedproducts: [ID.P1, ID.P1],
@@ -232,11 +286,15 @@ async function seedPiWorld(db) {
   await evRef(PI.EV_OLD).set({ docid: PI.EV_OLD, id: PI.EV_OLD, name: PI_NAME.EV_SHARED, start_date: new Date(Date.now() - 30 * DAY), ...tag });
   await evRef(PI.EV_NEW).set({ docid: PI.EV_NEW, id: PI.EV_NEW, name: PI_NAME.EV_SHARED, start_date: new Date(Date.now() - 5 * DAY), ...tag });
   await evRef(PI.EV_SOLO).set({ docid: PI.EV_SOLO, id: PI.EV_SOLO, name: PI_NAME.EV_SOLO, start_date: new Date(Date.now() - 10 * DAY), ...tag });
+  await evRef(PI.EV_LATE).set({ docid: PI.EV_LATE, id: PI.EV_LATE, name: `PILATE-${TESTRUNID} Late Event`, start_date: new Date(Date.now() - 2 * DAY), ...tag });
   // Requests carry NO productref and never status 'attended', so eventparticipationdata_to_pmd has nothing
   // to project into productevent (and the modes suite's attended-count is untouched).
   const epr = db.collection('event participation request');
   await epr.doc(PI.EPR_OK).set({ docid: PI.EPR_OK, profileid: PI.DE, eventref: evRef(PI.EV_OLD), status: 'approved', ...tag });
   await epr.doc(PI.EPR_PEND).set({ docid: PI.EPR_PEND, profileid: PI.EC, eventref: evRef(PI.EV_NEW), status: 'pending', ...tag });
+  // Requested = status 'requested' (PI-23): Foxtrot on the shared OLD id. Echo's 'pending' and Delta's 'approved'
+  // are the two that must stay out.
+  await epr.doc(PI.EPR_REQ).set({ docid: PI.EPR_REQ, profileid: PI.FX, eventref: evRef(PI.EV_OLD), status: 'requested', ...tag });
 
   // Lists + a segment (the audience switcher). Segment membership = union of its member lists.
   const now = new Date();
@@ -288,6 +346,9 @@ async function seedPiWorld(db) {
   await psubDoc(`${TESTRUNID}_psub_pp_c`, PSUB.C, -40, -20, 'ongoing');
   await psubDoc(`${TESTRUNID}_psub_pp_d1`, PSUB.D, -8, 22, 'ongoing');
   await psubDoc(`${TESTRUNID}_psub_pp_d2`, PSUB.D, -12, 18, 'ongoing');
+
+  // Extend subscription world (see PEXT above).
+  await resetPextWorld(db);
 
   await resetPiMutables(db);
 }
@@ -712,6 +773,8 @@ const SEEDED = [
   // participant-intelligence.spec.ts (PI world). 'event collection', 'participant metadata', 'participant
   // list', 'segments' and 'participant tags' are already listed above.
   'event participation request', 'searchquery', 'segmentboardconfig', 'segmentboardlist',
+  // PI-25: the extend log copies the participantjourneyproduct doc it extends — testrunid included.
+  'subscription extend log',
   // participant-videoask productref world (PA-48..PA-50). 'products' is already listed above.
   'arenavideoask', 'workshopconfiguration', 'productToDeliverySequence', 'participantvideoask',
 ];
@@ -741,7 +804,7 @@ async function teardownProfiles() {
   return n;
 }
 
-module.exports = { TESTRUNID, ID, LIST_IDS, SB_IDS, PF, EMAIL, NAME, ROUTES, SEEDED, UP_LIFE_REPORT_FORMID, PI, PI_NAME, PI_SEARCH, PSUB, PSUB_NAME, PSUB_SEARCH, resetPiMutables, seedProfiles, teardownProfiles };
+module.exports = { TESTRUNID, ID, LIST_IDS, SB_IDS, PF, EMAIL, NAME, ROUTES, SEEDED, UP_LIFE_REPORT_FORMID, PI, PI_NAME, PI_SEARCH, PSUB, PSUB_NAME, PSUB_SEARCH, PEXT, PEXT_NAME, PEXT_SEARCH, PEXT_PJP, PEXT_DAYS, resetPiMutables, resetPextWorld, seedProfiles, teardownProfiles };
 
 if (require.main === module) {
   const mode = process.argv[2];
