@@ -1,4 +1,4 @@
-// xlsx-mini.ts — build a small, genuine .xlsx in memory (one sheet, column A only), with no dependency.
+// xlsx-mini.ts — build a small, genuine .xlsx in memory (one sheet; column A, or several columns), with no dependency.
 //
 // The New Users "Select from file" flow reads an Excel workbook with SheetJS. The hub has no xlsx library, and a
 // committed fixture could not carry this run's seeded emails, so the spec builds the file per run: the minimum
@@ -82,9 +82,19 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 
 /** An .xlsx whose first sheet holds `cells` in column A, top to bottom (row 1 first). */
 export function xlsxColumnA(cells: string[]): Buffer {
+  return xlsxRows(cells.map((v) => [v]));
+}
+
+/**
+ * An .xlsx whose first sheet holds `rows` from row 1 down, each row's cells from column A rightwards (A, B, … Z).
+ * An empty string leaves that cell out, as a blank cell in Excel. Added 2026-12-15 for the Zoom attendance sheet
+ * (A = Name, B = Email).
+ */
+export function xlsxRows(table: string[][]): Buffer {
   const head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
-  const rows = cells.map((v, i) =>
-    `<row r="${i + 1}"><c r="A${i + 1}" t="inlineStr"><is><t>${esc(v)}</t></is></c></row>`).join('');
+  const col = (j: number) => String.fromCharCode(65 + j);
+  const rows = table.map((cells, i) => `<row r="${i + 1}">` + cells.map((v, j) => v === ''
+    ? '' : `<c r="${col(j)}${i + 1}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`).join('') + '</row>').join('');
   return storedZip([
     {
       name: '[Content_Types].xml',
