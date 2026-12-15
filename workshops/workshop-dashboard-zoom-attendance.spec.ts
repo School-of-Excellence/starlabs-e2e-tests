@@ -6,36 +6,47 @@
 //   the workshop (names/emails from participant metadata and new_user_data); 100% = an enrolled email, or an exact
 //   name only ONE enrolled person has; rows below 100% are saved only when a person is picked. Upload stores the sheet
 //   in Storage and writes workshopsettings/{W}.zoomattendance.<the zoom call's challengeid> = {profileids, zoomsheet
-//   (download URL), sheetpath, filename, rows, uploadedat, uploadedby}. Saved per zoom call; NO second upload (the
-//   dialog is view-only afterwards).
+//   (download URL), sheetpath, filename, rows, uploadedat, uploadedby}. Saved per zoom call.
+//   WHO (operator 2026-12-15, same day): EVERYONE who can open the dashboard sees who attended; only the shared Clear
+//   list (static meta data/Workshop Admin.clearworkshop — the people with the Clear button; seeded: mover) uploads,
+//   REPLACES and DELETES. Full dashboard access does not give it; there is no per-workshop tick.
 //
 //   ZAT-01  upload → match → pick → Upload: the counts, the 100% rows (email; exact unique name), a rejoin row
 //           dropped, the not-enrolled person never matched, a picked row saved, an unpicked one not; the saved doc
 //           (ids, URL, path, rows, who), the workshop's dashboard access left as it was, the sheet's bytes served back
 //           from Storage, the success message, and the zoom row then reads "3 attended".
-//   ZAT-02  a saved zoom call opens view-only: the saved people, who uploaded (not enrolled: read by id), the sheet
-//           link, no file choice, no Upload.
+//   ZAT-02  someone NOT on the Clear list (limited) opens a saved zoom call view-only: the saved people, who uploaded
+//           (not enrolled: read by id), the sheet link, no file choice, no Upload, no Replace, no Delete.
 //   ZAT-03  the lock is checked when saving: another upload lands while the dialog is open → this one is refused,
 //           the dialog shows the other upload, the stored entry is the other one, untouched, and no success message.
-//   ZAT-04  permission: the Zoom attendance action — a person without it sees no button; ticked, they do.
+//   ZAT-04  permission: full dashboard access (admin) but not on the Clear list → no upload button, just "Not uploaded
+//           yet"; put on the Clear list → the button.
 //   ZAT-05  files: a non-sheet is refused, a header-only sheet finds nobody, a UTF-8 CSV is read with its accents, an
 //           email of one person with the exact name of another is flagged below 100, "Choose another" and Cancel
 //           leave nothing saved.
 //   ZAT-06  a long result list scrolls (operator 2026-12-15: 27 rows below 100%, only 5 could be seen): the last row
 //           is brought into view, the headings stay on screen, and a pick on it counts.
+//   ZAT-07  Replace: Back keeps the saved attendance; a new sheet replaces it — new people, new sheet, the old sheet
+//           gone from Storage, the success message, the row's new count.
+//   ZAT-08  Delete: "Keep it" keeps it; Delete removes this zoom call's attendance and its sheet (other settings left as
+//           they were), says so, and the row is back to "Not uploaded yet".
+//   ZAT-09  Replace and Delete act only on the attendance the dialog showed: someone else's newer upload is never
+//           overwritten or deleted, and the dialog says so.
 //
 // RECON (starlabs-angular working tree, 2026-12-15):
 //   · workshop-dashboard.component.html — expanded zoom row: <button wdash-zoom-attendance-btn> (aria-label "Upload the
 //     attendance sheet" / "View the attendance sheet"; not a cpo-chip, so WDC-13 still holds), <span
 //     wdash-zoom-attendance-count> "N attended" once saved, else <span wdash-zoom-attendance-note>.
 //   · zoom-attendance-dialog/ — hook prefix zat; the matching rules in zoom-attendance.ts (unit-tested there).
-//   · workshop-access.model.ts — new grantable key 'zoomattendance' ("Zoom attendance"); dashboard admins have it.
+//   · workshop-dashboard.component.ts — canManageZoomAttendance = access.inClearList(); the button shows for a saved
+//     call to everyone, for an unsaved one only to the Clear list. workshop-access.model.ts is unchanged.
 //
 // THE WORLD (W_DASH): setupOverviewShape() — Module One, Module Two and a zoom call "Live Call: with EIS"
 // (challengeid `${RUN}_zoom`), p1 promoted to enrolled; enrollLateNewUsers() — two still-new users enrolled
 // (new_user_data only); stampP0DistinctName() — p0's name shares nothing with their email. NOT enrolled on W_DASH:
-// p2 (negative control). beforeEach resetDashboardAccess() (whole-doc set: drops any zoomattendance) — every case
-// starts with no upload and the seeded grants. afterAll undoes all of it.
+// p2 (negative control). beforeEach resetDashboardAccess() (whole-doc set: drops any zoomattendance) and
+// resetWorkshopAdminLists() — every case starts with no upload, the seeded grants and Clear list = [mover]. afterAll
+// undoes all of it.
 //
 // HOOKS — prefix `wdash` on the dashboard (new: wdash-zoom-attendance-btn / -count / -note) and `zat` for the dialog
 // (all new), so the hub-ahead guard skips this FILE on app branches without the feature. wd-toggle-challenge-panel-27
@@ -46,9 +57,9 @@
 import { test, expect, Page, Locator } from '@playwright/test';
 import {
   wsIds, wsProfileIds, wsActors, wsMetaNames, wsLateIds, wsLatePeople, wsP0SearchName, wsLimitedGrants,
-  installWshopStubs, loginAsWshopAdmin, loginAsWshopLimited, alignWorkshopMetadataNames,
+  installWshopStubs, loginAsWshopAdmin, loginAsWshopMover, loginAsWshopLimited, alignWorkshopMetadataNames,
   setupOverviewShape, teardownOverviewShape, enrollLateNewUsers, clearLateEnrollees, stampP0DistinctName,
-  resetDashboardAccess,
+  resetDashboardAccess, resetWorkshopAdminLists, setWorkshopClearList,
 } from './support/wshop';
 import { xlsxRows } from './support/xlsx-mini';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
@@ -90,8 +101,11 @@ const expandZoomRow = async (page: Page): Promise<Locator> => {
   return zoom;
 };
 
-async function openDashboard(page: Page, as: 'admin' | 'limited' = 'admin'): Promise<Locator> {
-  if (as === 'admin') await loginAsWshopAdmin(page); else await loginAsWshopLimited(page);
+/** mover is on the seeded Clear list (uploads, replaces, deletes); admin (full access) and limited are not. */
+async function openDashboard(page: Page, as: 'mover' | 'admin' | 'limited' = 'mover'): Promise<Locator> {
+  if (as === 'mover') await loginAsWshopMover(page);
+  else if (as === 'admin') await loginAsWshopAdmin(page);
+  else await loginAsWshopLimited(page);
   await page.goto(`/workshop_dashboard/${wsIds.W_DASH}`, { waitUntil: 'domcontentloaded' });
   await expect(page).toHaveURL(new RegExp(`workshop_dashboard/${wsIds.W_DASH}`), { timeout: 30_000 });
   return expandZoomRow(page);
@@ -109,6 +123,33 @@ async function openDialog(page: Page, zoom: Locator): Promise<Locator> {
 }
 
 const saved = async () => ((await getDoc('workshopsettings', wsIds.W_DASH)) as any)?.zoomattendance?.[KEY] ?? null;
+
+/** A one-row sheet: p1 by email (100%). */
+const smallSheet = () => xlsxRows([['Name', 'Email'], ['Someone', wsActors.participant1]]);
+
+/** Upload a sheet whose rows are all 100% and wait for the saved view; returns the stored entry. */
+async function uploadAllFull(dialog: Locator, name: string, bytes: Buffer, n: number): Promise<any> {
+  await dialog.getByTestId('zat-file').setInputFiles({ name, mimeType: XLSX_MIME, buffer: bytes });
+  await expect(dialog.getByTestId('zat-count-save')).toHaveText(String(n), { timeout: 30_000 });
+  await dialog.getByTestId('zat-upload').click();
+  await expect(dialog.getByTestId('zat-saved')).toBeVisible({ timeout: 60_000 });
+  await expect(dialog.getByTestId('zat-saved-count')).toHaveText(String(n));
+  return saved();
+}
+
+/** A stored sheet's download URL answers 200 while it is in Storage, 404 once deleted (deletes are not awaited). */
+const sheetStatus = (page: Page, url: string) => page.request.get(url).then(r => r.status());
+
+/** PRECONDITION write: someone else's entry for the zoom call, as their upload would leave it. */
+async function writeOtherEntry(tag: string, ids: string[]): Promise<any> {
+  const other = {
+    profileids: ids, zoomsheet: `https://example.com/${tag}.xlsx`,
+    sheetpath: `workshop/zoomattendance/${wsIds.W_DASH}/${KEY}/9_${tag}.xlsx`, filename: `${tag}.xlsx`, rows: ids.length,
+    uploadedat: new Date(), uploadedby: wsProfileIds.admin,
+  };
+  await (db() as any).collection('workshopsettings').doc(wsIds.W_DASH).set({ zoomattendance: { [KEY]: other } }, { merge: true });
+  return other;
+}
 /** A row of the results table, found by its first cell (the sheet's own name/email) — option texts are ignored. */
 const rowBySheet = (dialog: Locator, text: string) =>
   dialog.getByTestId('zat-row').filter({ has: dialog.page().locator('td:first-child', { hasText: text }) });
@@ -124,6 +165,7 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
   });
   test.beforeEach(async ({ page }) => {
     await resetDashboardAccess();
+    await resetWorkshopAdminLists();
     expect(await saved(), 'precondition: the zoom call has no upload').toBeNull();
     guard = attachConsoleGuard(page);
     await installWshopStubs(page);
@@ -131,6 +173,7 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
   test.afterEach(() => assertNoFatal(guard, 'zoom attendance: no fatal console errors / pageerrors'));
   test.afterAll(async () => {
     await resetDashboardAccess();
+    await resetWorkshopAdminLists();
     await clearLateEnrollees();
     await teardownOverviewShape();
     await alignWorkshopMetadataNames();
@@ -207,7 +250,7 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
       .toEqual([wsProfileIds.p0, wsProfileIds.p1, wsLateIds.ONE].sort());
     expect(entry.filename).toBe(SHEET_NAME);
     expect(entry.rows).toBe(6);
-    expect(entry.uploadedby, 'ZAT-01: who uploaded').toBe(wsProfileIds.admin);
+    expect(entry.uploadedby, 'ZAT-01: who uploaded (on the Clear list)').toBe(wsProfileIds.mover);
     expect(entry.sheetpath.startsWith(`workshop/zoomattendance/${wsIds.W_DASH}/${KEY}/`), `ZAT-01: path ${entry.sheetpath}`).toBe(true);
     expect(typeof entry.uploadedat?.toDate, 'ZAT-01: a server time').toBe('function');
     const settings: any = await getDoc('workshopsettings', wsIds.W_DASH);
@@ -231,7 +274,7 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
   // ===========================================================================================
   // ZAT-02 — saved: view only
   // ===========================================================================================
-  test('ZAT-02 a zoom call with an upload opens view-only: its people and sheet, no file choice, no Upload', async ({ page }) => {
+  test('ZAT-02 off the Clear list, a zoom call with an upload opens view-only: its people and sheet, nothing to change', async ({ page }) => {
     test.setTimeout(180_000);
     await (db() as any).collection('workshopsettings').doc(wsIds.W_DASH).set({
       zoomattendance: {
@@ -242,7 +285,7 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
         },
       },
     }, { merge: true });
-    const zoom = await openDashboard(page);
+    const zoom = await openDashboard(page, 'limited');
     await expect(zoom.getByTestId('wdash-zoom-attendance-count'), 'ZAT-02: the row shows the saved count').toHaveText('2 attended', { timeout: 60_000 });
     const btn = zoom.getByTestId('wdash-zoom-attendance-btn');
     await expect(btn).toHaveAttribute('aria-label', 'View the attendance sheet');
@@ -254,9 +297,10 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
     await expect(dialog.getByTestId('zat-saved-person').filter({ hasText: wsLatePeople.two.name })).toHaveCount(1);
     await expect(dialog.getByTestId('zat-sheet-link')).toHaveAttribute('href', 'https://example.com/zat-earlier.xlsx');
     await expect(dialog.getByTestId('zat-saved'), 'ZAT-02: who uploaded — not enrolled, so read by id').toContainText(`by ${wsActors.admin}`, { timeout: 30_000 });
-    await expect(dialog, 'ZAT-02: says it cannot be uploaded again').toContainText("can't be uploaded again");
     await expect(dialog.getByTestId('zat-choose'), 'ZAT-02: no file choice').toHaveCount(0);
     await expect(dialog.getByTestId('zat-upload'), 'ZAT-02: no Upload').toHaveCount(0);
+    await expect(dialog.getByTestId('zat-replace'), 'ZAT-02: not on the Clear list → no Replace').toHaveCount(0);
+    await expect(dialog.getByTestId('zat-delete'), 'ZAT-02: not on the Clear list → no Delete').toHaveCount(0);
     await dialog.getByTestId('zat-close').click();
     await expect(dialog).toHaveCount(0);
   });
@@ -274,14 +318,14 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
     const other = {
       profileids: [wsLateIds.TWO], zoomsheet: 'https://example.com/zat-other.xlsx',
       sheetpath: `workshop/zoomattendance/${wsIds.W_DASH}/${KEY}/2_zat-other.xlsx`, filename: 'zat-other.xlsx', rows: 1,
-      uploadedat: new Date(), uploadedby: wsProfileIds.mover,
+      uploadedat: new Date(), uploadedby: wsProfileIds.admin,
     };
     await (db() as any).collection('workshopsettings').doc(wsIds.W_DASH).set({ zoomattendance: { [KEY]: other } }, { merge: true });
     await dialog.getByTestId('zat-upload').click();
     await expect(dialog.getByTestId('zat-saved'), 'ZAT-03: the dialog shows the upload that won').toBeVisible({ timeout: 60_000 });
-    await expect(dialog, 'ZAT-03: and says this one was not saved').toContainText('Someone else uploaded');
+    await expect(dialog.getByTestId('zat-other-note'), 'ZAT-03: and says this one was not saved').toContainText('Someone else uploaded');
     await expect(dialog.getByTestId('zat-saved-count')).toHaveText('1');
-    await expect(dialog.getByTestId('zat-saved'), 'ZAT-03: by the other person').toContainText(`by ${wsActors.mover}`, { timeout: 30_000 });
+    await expect(dialog.getByTestId('zat-saved'), 'ZAT-03: by the other person').toContainText(`by ${wsActors.admin}`, { timeout: 30_000 });
     const entry: any = await saved();
     expect(entry.profileids, 'ZAT-03: the stored entry is the other upload, untouched').toEqual([wsLateIds.TWO]);
     expect(entry.zoomsheet).toBe(other.zoomsheet);
@@ -292,20 +336,22 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
   });
 
   // ===========================================================================================
-  // ZAT-04 — the Zoom attendance action gates the button
+  // ZAT-04 — only the Clear list uploads
   // ===========================================================================================
-  test('ZAT-04 without the Zoom attendance action there is no button; with it ticked there is', async ({ page }) => {
+  test('ZAT-04 full dashboard access is not enough to upload; on the Clear list, the button is there', async ({ page }) => {
     test.setTimeout(180_000);
-    const zoom = await openDashboard(page, 'limited');
-    await expect(zoom.locator('.cpo-body'), 'ZAT-04: the zoom row is open').toHaveCount(1);
-    await expect(zoom.getByTestId('wdash-zoom-attendance-btn'), 'ZAT-04: no button without the action').toHaveCount(0);
+    const zoom = await openDashboard(page, 'admin');
+    // Access is in once Enroll (full access only) shows — before that, "no button" would prove nothing.
+    await expect(page.getByTestId('wd-manualenroll-5'), 'ZAT-04: admin has full dashboard access').toBeVisible({ timeout: 90_000 });
+    await expect(zoom.getByTestId('wdash-zoom-attendance-note'), 'ZAT-04: told nothing is uploaded').toHaveText('Not uploaded yet', { timeout: 60_000 });
+    await expect(zoom.getByTestId('wdash-zoom-attendance-btn'), 'ZAT-04: not on the Clear list → no upload button').toHaveCount(0);
 
-    // PRECONDITION write: tick Zoom attendance for the limited person on W_DASH.
-    await (db() as any).collection('workshopsettings').doc(wsIds.W_DASH)
-      .set({ dashboardaccess: { [wsProfileIds.limited]: [...wsLimitedGrants, 'zoomattendance'] } }, { merge: true });
+    // PRECONDITION write: put admin on the shared Clear list (beforeEach/afterAll reset it).
+    await setWorkshopClearList([wsProfileIds.mover, wsProfileIds.admin]);
     await page.reload({ waitUntil: 'domcontentloaded' });
     const again = await expandZoomRow(page);
-    await expect(again.getByTestId('wdash-zoom-attendance-btn'), 'ZAT-04: ticked → the button is there').toHaveCount(1, { timeout: 60_000 });
+    await expect(again.getByTestId('wdash-zoom-attendance-btn'), 'ZAT-04: on the Clear list → the upload button').toBeEnabled({ timeout: 90_000 });
+    await expect(again.getByTestId('wdash-zoom-attendance-btn')).toHaveAttribute('aria-label', 'Upload the attendance sheet');
   });
 
   // ===========================================================================================
@@ -385,5 +431,126 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
     await dialog.getByTestId('zat-cancel').click();
     await expect(dialog).toHaveCount(0);
     expect(await saved(), 'ZAT-06: Cancel saved nothing').toBeNull();
+  });
+
+  // ===========================================================================================
+  // ZAT-07 — Replace
+  // ===========================================================================================
+  test('ZAT-07 Replace: Back keeps it; a new sheet replaces the people and the sheet, and the old sheet is removed', async ({ page }) => {
+    test.setTimeout(240_000);
+    const zoom = await openDashboard(page);
+    let dialog = await openDialog(page, zoom);
+    const first = await uploadAllFull(dialog, 'zat-first.xlsx', smallSheet(), 1);
+    expect(first.profileids).toEqual([wsProfileIds.p1]);
+    expect(await sheetStatus(page, first.zoomsheet), 'ZAT-07: the first sheet is stored').toBe(200);
+    await dialog.getByTestId('zat-done').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(zoom.getByTestId('wdash-zoom-attendance-count')).toHaveText('1 attended', { timeout: 30_000 });
+
+    // Reopen: the Clear list gets Replace and Delete. Replace, then Back: nothing changes.
+    dialog = await openDialog(page, zoom);
+    await expect(dialog.getByTestId('zat-saved')).toBeVisible();
+    await expect(dialog.getByTestId('zat-replace')).toBeEnabled({ timeout: 30_000 });
+    await dialog.getByTestId('zat-replace').click();
+    await expect(dialog.getByTestId('zat-replacing'), 'ZAT-07: says what is being replaced').toContainText('1 person');
+    await expect(dialog.getByTestId('zat-choose')).toBeVisible();
+    await expect(dialog.getByTestId('zat-done')).toHaveText('Back');
+    await dialog.getByTestId('zat-done').click();
+    await expect(dialog.getByTestId('zat-saved'), 'ZAT-07: Back → the saved attendance again').toBeVisible();
+    await expect(dialog.getByTestId('zat-replacing')).toHaveCount(0);
+    expect((await saved()).sheetpath, 'ZAT-07: Back changed nothing').toBe(first.sheetpath);
+
+    // Replace with a sheet of two people.
+    await dialog.getByTestId('zat-replace').click();
+    const second = xlsxRows([['Name', 'Email'], ['A', wsActors.participant0], ['B', wsActors.participant1]]);
+    await dialog.getByTestId('zat-file').setInputFiles({ name: 'zat-second.xlsx', mimeType: XLSX_MIME, buffer: second });
+    await expect(dialog.getByTestId('zat-count-save')).toHaveText('2', { timeout: 30_000 });
+    await expect(dialog.getByTestId('zat-replacing'), 'ZAT-07: still says it replaces').toBeVisible();
+    await expect(dialog.getByTestId('zat-cancel')).toHaveText('Back');
+    await expect(dialog.getByTestId('zat-upload')).toHaveText(/Replace with 2 people/);
+    await dialog.getByTestId('zat-upload').click();
+    await expect(dialog.getByTestId('zat-saved')).toBeVisible({ timeout: 60_000 });
+    await expect(dialog.getByTestId('zat-saved-count')).toHaveText('2');
+    await expect(dialog.getByTestId('zat-other-note')).toHaveCount(0);
+
+    // [ASSERT] the stored entry is the new one; the new sheet is stored and the old one is gone.
+    const entry: any = await saved();
+    expect([...entry.profileids].sort(), 'ZAT-07: the new people').toEqual([wsProfileIds.p0, wsProfileIds.p1].sort());
+    expect(entry.filename).toBe('zat-second.xlsx');
+    expect(entry.sheetpath, 'ZAT-07: a new sheet').not.toBe(first.sheetpath);
+    expect(entry.uploadedby).toBe(wsProfileIds.mover);
+    expect(await sheetStatus(page, entry.zoomsheet), 'ZAT-07: the new sheet is stored').toBe(200);
+    await expect.poll(() => sheetStatus(page, first.zoomsheet), { message: 'ZAT-07: the replaced sheet leaves Storage', timeout: 30_000 }).toBe(404);
+
+    await dialog.getByTestId('zat-done').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('2 people saved as attended.'), 'ZAT-07: the success message').toBeVisible({ timeout: 15_000 });
+    await expect(zoom.getByTestId('wdash-zoom-attendance-count'), 'ZAT-07: the row reads the new count').toHaveText('2 attended', { timeout: 30_000 });
+  });
+
+  // ===========================================================================================
+  // ZAT-08 — Delete
+  // ===========================================================================================
+  test('ZAT-08 Delete: Keep it keeps it; Delete removes the attendance and its sheet, and the call can be uploaded again', async ({ page }) => {
+    test.setTimeout(240_000);
+    const zoom = await openDashboard(page);
+    const dialog = await openDialog(page, zoom);
+    const first = await uploadAllFull(dialog, 'zat-del.xlsx', smallSheet(), 1);
+
+    // Delete → the question → Keep it: nothing changes.
+    await dialog.getByTestId('zat-delete').click();
+    await expect(dialog.getByTestId('zat-delete-question'), 'ZAT-08: asks first').toContainText('1 person');
+    await dialog.getByTestId('zat-delete-keep').click();
+    await expect(dialog.getByTestId('zat-delete-question')).toHaveCount(0);
+    await expect(dialog.getByTestId('zat-saved')).toBeVisible();
+    expect(await saved(), 'ZAT-08: Keep it deleted nothing').not.toBeNull();
+
+    // Delete → Delete.
+    await dialog.getByTestId('zat-delete').click();
+    await dialog.getByTestId('zat-delete-confirm').click();
+    await expect(dialog, 'ZAT-08: the dialog closes').toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByText('Zoom attendance deleted.'), 'ZAT-08: says so').toBeVisible({ timeout: 15_000 });
+    await expect(zoom.getByTestId('wdash-zoom-attendance-note'), 'ZAT-08: back to nothing uploaded').toHaveText('Not uploaded yet', { timeout: 30_000 });
+    await expect(zoom.getByTestId('wdash-zoom-attendance-btn')).toHaveAttribute('aria-label', 'Upload the attendance sheet');
+
+    // [ASSERT] only this zoom call's key went; the rest of the settings doc stayed; the sheet left Storage.
+    expect(await saved(), 'ZAT-08: the attendance is gone').toBeNull();
+    const settings: any = await getDoc('workshopsettings', wsIds.W_DASH);
+    expect(settings?.dashboardaccess?.[wsProfileIds.limited], 'ZAT-08: the dashboard access is left as it was')
+      .toEqual([...wsLimitedGrants]);
+    await expect.poll(() => sheetStatus(page, first.zoomsheet), { message: 'ZAT-08: the sheet leaves Storage', timeout: 30_000 }).toBe(404);
+  });
+
+  // ===========================================================================================
+  // ZAT-09 — Replace and Delete never touch someone else's newer upload
+  // ===========================================================================================
+  test('ZAT-09 Replace and Delete refuse when someone else changed the attendance meanwhile', async ({ page }) => {
+    test.setTimeout(240_000);
+    const zoom = await openDashboard(page);
+    const dialog = await openDialog(page, zoom);
+    await uploadAllFull(dialog, 'zat-mine.xlsx', smallSheet(), 1);
+
+    // Replace: a new sheet is matched, then someone else's upload lands before this one is saved.
+    await dialog.getByTestId('zat-replace').click();
+    await dialog.getByTestId('zat-file').setInputFiles({ name: 'zat-mine-2.xlsx', mimeType: XLSX_MIME, buffer: smallSheet() });
+    await expect(dialog.getByTestId('zat-count-save')).toHaveText('1', { timeout: 30_000 });
+    const c = await writeOtherEntry('zat-other-c', [wsLateIds.TWO]);
+    await dialog.getByTestId('zat-upload').click();
+    await expect(dialog.getByTestId('zat-other-note'), 'ZAT-09: the replacement is refused').toContainText('your sheet was not saved', { timeout: 60_000 });
+    await expect(dialog.getByTestId('zat-saved-count'), 'ZAT-09: the dialog shows the other upload').toHaveText('1');
+    await expect(dialog.getByTestId('zat-saved-person').filter({ hasText: wsLatePeople.two.name })).toHaveCount(1);
+    expect((await saved()).sheetpath, 'ZAT-09: the other upload is untouched').toBe(c.sheetpath);
+
+    // Delete: the dialog shows C; someone else replaces it with D before the delete lands.
+    await dialog.getByTestId('zat-delete').click();
+    const d = await writeOtherEntry('zat-other-d', [wsProfileIds.p0, wsLateIds.TWO]);
+    await dialog.getByTestId('zat-delete-confirm').click();
+    await expect(dialog.getByTestId('zat-other-note'), 'ZAT-09: the delete is refused').toContainText('nothing was deleted', { timeout: 30_000 });
+    await expect(dialog.getByTestId('zat-saved-count'), 'ZAT-09: the dialog shows the newer upload').toHaveText('2');
+    expect((await saved())?.sheetpath, 'ZAT-09: the newer upload is still there').toBe(d.sheetpath);
+    await dialog.getByTestId('zat-done').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('Zoom attendance deleted.'), 'ZAT-09: no delete message').toHaveCount(0);
+    await expect(zoom.getByTestId('wdash-zoom-attendance-count')).toHaveText('2 attended', { timeout: 30_000 });
   });
 });
