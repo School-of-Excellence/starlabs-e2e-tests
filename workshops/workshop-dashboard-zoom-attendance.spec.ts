@@ -32,11 +32,15 @@
 //           they were), says so, and the row is back to "Not uploaded yet".
 //   ZAT-09  Replace and Delete act only on the attendance the dialog showed: someone else's newer upload is never
 //           overwritten or deleted, and the dialog says so.
+//   ZAT-10  "N attended" opens the side panel (as a status chip does) with exactly the people who attended — for
+//           someone off the Clear list too.
 //
 // RECON (starlabs-angular working tree, 2026-12-15):
 //   · workshop-dashboard.component.html — expanded zoom row: <button wdash-zoom-attendance-btn> (aria-label "Upload the
 //     attendance sheet" / "View the attendance sheet"; not a cpo-chip, so WDC-13 still holds), <span
-//     wdash-zoom-attendance-count> "N attended" once saved, else <span wdash-zoom-attendance-note>.
+//     wdash-zoom-attendance-count> "N attended" once saved (a button: opens the side panel, status 'zoomAttended',
+//     heading "Attended"), else <span wdash-zoom-attendance-note>. Panel hooks wdash-panel-heading / -title and
+//     wd-close-participant-panel-61 are long-landed.
 //   · zoom-attendance-dialog/ — hook prefix zat; the matching rules in zoom-attendance.ts (unit-tested there).
 //   · workshop-dashboard.component.ts — canManageZoomAttendance = access.inClearList(); the button shows for a saved
 //     call to everyone, for an unsaved one only to the Clear list. workshop-access.model.ts is unchanged.
@@ -552,5 +556,27 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText('Zoom attendance deleted.'), 'ZAT-09: no delete message').toHaveCount(0);
     await expect(zoom.getByTestId('wdash-zoom-attendance-count')).toHaveText('2 attended', { timeout: 30_000 });
+  });
+
+  // ===========================================================================================
+  // ZAT-10 — "N attended" opens the side panel with those people
+  // ===========================================================================================
+  test('ZAT-10 "N attended" opens the side panel with exactly the people who attended', async ({ page }) => {
+    test.setTimeout(180_000);
+    // PRECONDITION write: an upload of p0 and Late Two (Late Two is in new_user_data only).
+    await writeOtherEntry('zat-panel', [wsProfileIds.p0, wsLateIds.TWO]);
+    const zoom = await openDashboard(page, 'limited');   // seeing who attended is open to everyone
+    const count = zoom.getByTestId('wdash-zoom-attendance-count');
+    await expect(count, 'ZAT-10: the saved count').toHaveText('2 attended', { timeout: 60_000 });
+    await expect(count, 'ZAT-10: clickable once the names are in').toBeEnabled({ timeout: 90_000 });
+    await count.click();
+    await expect(page.getByTestId('wd-close-participant-panel-61'), 'ZAT-10: the side panel opens').toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('wdash-panel-heading'), 'ZAT-10: titled Attended').toHaveText('Attended');
+    await expect(page.getByTestId('wdash-panel-title'), 'ZAT-10: for this zoom call').toContainText('Zoom attendance');
+    const cards = page.locator('.participant-panel mat-card.participant-card');
+    await expect(cards, 'ZAT-10: the two who attended').toHaveCount(2, { timeout: 30_000 });
+    await expect(cards.filter({ hasText: wsP0SearchName })).toHaveCount(1);
+    await expect(cards.filter({ hasText: wsLatePeople.two.name }), 'ZAT-10: a new_user_data name is shown').toHaveCount(1);
+    await expect(cards.filter({ hasText: wsMetaNames.p1 }), 'ZAT-10: enrolled but not in the sheet → not listed').toHaveCount(0);
   });
 });
