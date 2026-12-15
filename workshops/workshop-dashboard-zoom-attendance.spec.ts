@@ -21,6 +21,8 @@
 //   ZAT-05  files: a non-sheet is refused, a header-only sheet finds nobody, a UTF-8 CSV is read with its accents, an
 //           email of one person with the exact name of another is flagged below 100, "Choose another" and Cancel
 //           leave nothing saved.
+//   ZAT-06  a long result list scrolls (operator 2026-12-15: 27 rows below 100%, only 5 could be seen): the last row
+//           is brought into view, the headings stay on screen, and a pick on it counts.
 //
 // RECON (starlabs-angular working tree, 2026-12-15):
 //   · workshop-dashboard.component.html — expanded zoom row: <button wdash-zoom-attendance-btn> (aria-label "Upload the
@@ -353,5 +355,35 @@ test.describe('Workshop dashboard — Zoom attendance sheet upload (real UI)', (
     await expect(dialog).toHaveCount(0);
     expect(await saved(), 'ZAT-05: Cancel saved nothing').toBeNull();
     await expect(zoom.getByTestId('wdash-zoom-attendance-note')).toHaveText('Not uploaded yet');
+  });
+
+  // ===========================================================================================
+  // ZAT-06 — a long list scrolls to its last row
+  // ===========================================================================================
+  test('ZAT-06 a long result list scrolls: the last row comes into view, keeps its headings, and can be picked', async ({ page }) => {
+    test.setTimeout(180_000);
+    const zoom = await openDashboard(page);
+    const dialog = await openDialog(page, zoom);
+    // 30 rows that match no one (no email, names unlike anyone enrolled) — far taller than the dialog.
+    const guests = Array.from({ length: 30 }, (_, k) => [`Qx Guest ${String(k + 1).padStart(2, '0')}`, '']);
+    await dialog.getByTestId('zat-file').setInputFiles({ name: 'long.xlsx', mimeType: XLSX_MIME, buffer: xlsxRows([['Name', 'Email'], ...guests]) });
+    await expect(dialog.getByTestId('zat-count-none'), 'ZAT-06: 30 rows, none matched').toHaveText('30', { timeout: 30_000 });
+    const rows = dialog.getByTestId('zat-row');
+    await expect(rows).toHaveCount(30);
+    const last = rows.last();
+    await expect(last).toContainText('Qx Guest 30');
+    // [ASSERT] the regression: the table was squashed to the dialog's height and clipped, with nothing left to scroll.
+    // Scroll the way a person does — the mouse wheel over the list. (scrollIntoViewIfNeeded would not do: a script can
+    // scroll a clipped box that no wheel can, so it passed on the broken layout.)
+    await rows.first().hover();
+    for (let k = 0; k < 12; k++) await page.mouse.wheel(0, 400);
+    await expect(last, 'ZAT-06: the wheel brings the last row into view').toBeInViewport({ ratio: 0.9 });
+    await expect(dialog.locator('th').first(), 'ZAT-06: the headings stay on screen').toBeInViewport();
+    await expect(dialog.getByTestId('zat-upload'), 'ZAT-06: Upload stays on screen').toBeInViewport();
+    await last.getByTestId('zat-pick').selectOption(wsProfileIds.p1);
+    await expect(dialog.getByTestId('zat-count-save'), 'ZAT-06: the pick on the last row counts').toHaveText('1');
+    await dialog.getByTestId('zat-cancel').click();
+    await expect(dialog).toHaveCount(0);
+    expect(await saved(), 'ZAT-06: Cancel saved nothing').toBeNull();
   });
 });
