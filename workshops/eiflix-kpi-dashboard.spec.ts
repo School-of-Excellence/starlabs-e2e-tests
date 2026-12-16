@@ -543,6 +543,9 @@ async function expectPaid(page: Page, o: Oracle, tag: string): Promise<void> {
   if (o.paid) {
     await expect(pa.getByTestId('ekd-what'), `${tag}: who moved, out of how many sign-ups`).toHaveText(o.paid.line);
     for (const s of SURFACES) await expectSplit(pa, s, o.paid.split[s], `${tag}: Free → Paid`);
+    // The split is where they JOINED, not where they paid: the card says so, and only when there is a split.
+    if (o.paid.n) await expect(pa.getByTestId('ekd-split-label'), `${tag}: what the split is`).toHaveText('Where they signed up:');
+    else await expect(pa.getByTestId('ekd-split-label'), `${tag}: nobody moved, nothing to split`).toHaveCount(0);
   }
   await expect.poll(() => cardValue(mc), { message: `${tag}: Master Class purchases`, ...T }).toBe(want(o.masterclass?.total));
   if (o.masterclass) await expect(mc.getByTestId('ekd-what'), `${tag}: the amount and the buyers`).toHaveText(o.masterclass.line);
@@ -1657,6 +1660,7 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
       expect(box.x + box.width, 'EKD-20 phone: … nor on the right').toBeLessThanOrEqual(375);
       await page.keyboard.press('Escape');
     }
+    await shoot(page, 'built-phone.png');
     await page.setViewportSize(size);
     const none = await interceptRunQuery(page, 'workshoppaymentlog', 'empty');
     try {
