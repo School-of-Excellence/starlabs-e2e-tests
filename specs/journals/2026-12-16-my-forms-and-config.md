@@ -18,3 +18,8 @@ App: starlabs-angular `charan-release`, `specs/journals/2026-12-16-my-forms-scre
 
 ## Status
 Registered and aligned with the app's hooks. Not run before the push (operator's call): CI is the first real run.
+
+## First CI run (2026-12-16): MFS-01, MFS-02 and MFC-01 failed
+They sign in as a participant, and the `/my-forms` grant in seed-profiles was staff only, so the app's route guard refused
+them. `seedDashboardRoutes` adds participants only to routes marked `participant: true`; the route now has it. The lists,
+filters and live setting have therefore still not been checked in CI: the next `profiles` run is the first.
