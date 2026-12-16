@@ -72,9 +72,21 @@
 //   EKD-18  Day-7 retention says "n/a" in its ring for Today and for a custom range of today alone (no %, no arc, no
 //           platform chips) and has its number again for Last 7 days. Video completion names the average watched = the oracle.
 //           Top videos name each video's length; a video whose length was never recorded has none.
+//   EKD-19  Free → Paid conversion (2026-12-16; the EiFlix operations dashboard's "New Users to Paid" ÷ the period's
+//           sign-ups): % , count, sign-ups and the sign-up platforms equal the oracle for Last 7 days, Today, Last 30 days
+//           and the older range. NEGATIVE CONTROLS: a new user dated but NOT marked as moved, and one marked but without a
+//           date, are not counted; someone who signed up months ago and moved this week is. The card waits for its own
+//           read, fails alone, and Try again brings it back.
+//   EKD-20  Master Class purchases (the operations dashboard's "Master Class Purchase"): purchases, the ₹ total and the
+//           different buyers equal the oracle for the same periods. NEGATIVE CONTROLS: a failed payment with a far larger
+//           amount, and a captured one 35 days back, are not in Last 7 / Last 30 days. Fails alone; no payments → says so.
+//           On a phone the (i) panel of both new cards stays on the screen.
+//   EKD-21  The same 7 days give the same numbers here and on the EiFlix operations dashboard itself (typed as a range
+//           there): the people moved to paid, the Master Class purchases and their ₹ total.
 //
 // Recon (starlabs-angular src/app/New-Workshop/eiflix-kpi-dashboard/): eiflix-kpi.engine.ts (the math), eiflix-kpi.data.ts
-// (REST runQuery reads: new_user_data.created, `content analytics`.logdate, loginlog.date, eiflixinstalls.date — select
+// (REST runQuery reads: new_user_data.created and .movedon, workshoppaymentlog.datetime, `content analytics`.logdate,
+// loginlog.date, eiflixinstalls.date — select
 // masks, date ranges; older days for a custom range read as separate spans), eiflix-kpi.range.ts (the allowed span, the
 // calendar), eiflix-kpi.charts.ts (the SVG geometry), eiflix-kpi-dashboard.component.{ts,html}. The oracle below
 // re-implements the definitions from the plan in plain code; it never imports the app.
@@ -96,6 +108,8 @@ const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR, IST = 330 * MIN;
 const P = {
   web: `${RUN}_kpi_web`, android: `${RUN}_kpi_and`, ios: `${RUN}_kpi_ios`, unknown: `${RUN}_kpi_unk`, tv: `${RUN}_kpi_tv`,
   back: `${RUN}_kpi_back`, gone: `${RUN}_kpi_gone`, old: `${RUN}_kpi_old`, app5: `${RUN}_kpi_app5`, app2: `${RUN}_kpi_app2`,
+  // moved to paid (EKD-19): signed up long ago, moved now / this week / in the older range; and two that must not count
+  paid0: `${RUN}_kpi_paid0`, paid4: `${RUN}_kpi_paid4`, paid63: `${RUN}_kpi_paid63`, unmarked: `${RUN}_kpi_unmarked`, undated: `${RUN}_kpi_undated`,
   // older-range world (EKD-10..13)
   anc: `${RUN}_kpi_anc`, anc2: `${RUN}_kpi_anc2`, coh: `${RUN}_kpi_coh`, lm: `${RUN}_kpi_lm`,
 };
@@ -178,6 +192,25 @@ async function seedWorld(): Promise<void> {
   await put('new_user_data', P.app2, { created: at(2 * DAY), platform_name: 'eiflixios', name: `KPI App 2 ${RUN}` });
   await put('new_user_data', P.back, { created: at(9 * DAY), platform_name: 'eiflixweb', name: `KPI Back ${RUN}` });
   await put('new_user_data', P.gone, { created: at(10 * DAY), platform_name: 'eiflixandroid', name: `KPI Gone ${RUN}` });
+
+  // Moved to paid: sign-ups from 100 days back (in no period's sign-ups or cohort), placed by the day they were MOVED.
+  const longAgo = at(100 * DAY);
+  const inOldRange = new Date(istMidnight(now, 63) + 6 * HOUR);
+  await put('new_user_data', P.paid0, { created: longAgo, platform_name: 'eiflixweb', name: `KPI Paid Today ${RUN}`, movedtoexist: true, movedon: at(45 * MIN) });
+  await put('new_user_data', P.paid4, { created: longAgo, platform_name: 'eiflixandroid', name: `KPI Paid 4 ${RUN}`, movedtoexist: true, movedon: at(4 * DAY) });
+  await put('new_user_data', P.paid63, { created: longAgo, platform_name: 'eiflixios', name: `KPI Paid 63 ${RUN}`, movedtoexist: true, movedon: inOldRange });
+  await put('new_user_data', P.unmarked, { created: longAgo, platform_name: 'eiflixweb', name: `KPI Unmarked ${RUN}`, movedtoexist: false, movedon: at(2 * DAY) });
+  await put('new_user_data', P.undated, { created: longAgo, platform_name: 'eiflixweb', name: `KPI Undated ${RUN}`, movedtoexist: true });
+
+  // Master Class payments, as the checkout's cloud function logs them.
+  const pay = (key: string, profileid: string, rupees: number, status: string, datetime: Date) =>
+    put('workshoppaymentlog', `${RUN}_kpi_pay_${key}`, { profileid, amountRupees: rupees, amount: rupees * 100, currency: 'INR', status, datetime });
+  await pay('today', P.web, 4_999, 'captured', at(50 * MIN));
+  await pay('again', P.web, 1_499.5, 'captured', at(3 * DAY));          // the same buyer again; a price with paise
+  await pay('four', P.paid4, 125_000, 'captured', at(4 * DAY));
+  await pay('failed', P.old, 900_000, 'failed', at(2 * DAY));           // NOT a purchase
+  await pay('month', P.gone, 50_000, 'captured', at(35 * DAY));         // before Last 30 days
+  await pay('old', P.anc, 2_500, 'captured', inOldRange);               // the older range only
 
   // App logins name the phone; a WEBSITE login (unknown's only one) must not.
   await put('loginlog', `${RUN}_kpi_l_and`, { app: 'EiFlix', device_os: 'Android 14', profileid: P.android, uid: P.android, date: at(1 * HOUR) });
@@ -294,10 +327,12 @@ async function oracle(per: Per, now = Date.now()) {
   const floor = Math.min(start, watchBase);
   const signupFrom = Math.min(start - 7 * DAY, signupBase);
   const fs = db() as any;
-  const [su, ca, ll] = await Promise.all([
+  const [su, ca, ll, mv, pl] = await Promise.all([
     fs.collection('new_user_data').where('created', '>=', new Date(signupFrom)).get(),
     fs.collection('content analytics').where('logdate', '>=', new Date(floor)).get(),
     fs.collection('loginlog').where('date', '>=', new Date(floor)).get(),
+    fs.collection('new_user_data').where('movedtoexist', '==', true).get(),
+    fs.collection('workshoppaymentlog').where('status', '==', 'captured').get(),
   ]);
   const signups = su.docs.map((d: any) => ({ id: d.id, t: ms(d.get('created')), s: signupSurface(d.get('platform_name')) })).filter((x: any) => x.t !== null && x.t <= now);
   const phone = new Map<string, { t: number; os: 'android' | 'ios' }>();
@@ -372,6 +407,14 @@ async function oracle(per: Per, now = Date.now()) {
     return { length, seconds: rows.reduce((a, w) => a + w.sec, 0), plays: rows.length, viewers: new Set(rows.filter(w => w.pid).map(w => w.pid)).size,
       completion: pct(measured.filter(w => w.head / w.run >= 0.9).length, measured.length), bySec };
   };
+  // Free → Paid and Master Class: the operations dashboard's own rules (marked as moved, by move day; captured, by payment day).
+  const moved = mv.docs.map((d: any) => ({ t: ms(d.get('movedon')), s: signupSurface(d.get('platform_name')) })).filter((x: any) => x.t !== null && inP(x.t));
+  const movedBy = signupsBy(moved);
+  const pays = pl.docs.map((d: any) => ({ t: ms(d.get('datetime')), rs: Number(d.get('amountRupees')) || 0, pid: (d.get('profileid') ?? '').toString().trim() }))
+    .filter((x: any) => x.t !== null && inP(x.t));
+  const rupees = '₹' + pays.reduce((a: number, x: any) => a + x.rs, 0).toLocaleString('en-IN');   // paise kept, as on the operations card
+  const buyers = new Set(pays.map((x: any) => x.pid).filter(Boolean)).size;
+  const nOf = (n: number, one: string, many: string) => `${fmtCount(n)} ${n === 1 ? one : many}`;
   const users1 = (n: number) => `${fmtCount(n)} ${n === 1 ? 'user' : 'users'}`;
   return {
     from, to,
@@ -387,6 +430,13 @@ async function oracle(per: Per, now = Date.now()) {
     } : null,
     completion: plays.length ? { total: fmtPct(pct(done, plays.length)), raw: pct(done, plays.length)!, average: fmtPct(avgWatched), plays: fmtCount(plays.length), split: Object.fromEntries(SURFACES.map(s => [s, doneBy[s][1] ? fmtPct(pct(doneBy[s][0], doneBy[s][1])) : '—'])) } : null,
     retention: rCohort.length ? { total: fmtPct(pct(rNum, rCohort.length)), raw: pct(rNum, rCohort.length)!, of: `${fmtCount(rNum)} of ${fmtCount(rCohort.length)}`, split: Object.fromEntries(SURFACES.map(s => [s, retBy[s][1] ? fmtPct(pct(retBy[s][0], retBy[s][1])) : '—'])) } : null,
+    /** Null: nobody signed up and nobody moved (the card says so). */
+    paid: moved.length || cohort.length ? {
+      n: moved.length, total: fmtPct(pct(moved.length, cohort.length)),
+      line: `${nOf(moved.length, 'new user', 'new users')} moved to paid · ${cohort.length ? fmtCount(cohort.length) : 'no'} ${cohort.length === 1 ? 'sign-up' : 'sign-ups'} in the same period`,
+      split: Object.fromEntries(SURFACES.map(s => [s, !moved.length || (s === 'tv' && !movedBy.tv) ? '—' : fmtCount(movedBy[s])])),
+    } : null,
+    masterclass: pays.length ? { n: pays.length, rupees, total: nOf(pays.length, 'purchase', 'purchases'), line: `${rupees} in total · ${nOf(buyers, 'buyer', 'buyers')}` } : null,
     video: (vid: string) => { const v = video(vid); return { ...v, watch: fmtHours(v.seconds), completionText: fmtPct(v.completion) }; },
   };
 }
@@ -476,12 +526,26 @@ async function expectCards(page: Page, o: Oracle, io: ReturnType<typeof installs
     if (v) for (const s of SURFACES) await expectSplit(card(id), s, v.split[s], `${tag}: ${id}`);
   }
   if (o.avg) for (const s of SURFACES) await expectSplit(card('ekd-card-avgwatch'), s, o.avg.split[s], `${tag}: avg watch`);
+  await expectPaid(page, o, tag);
   const ins = card('ekd-card-installs');
   await expect.poll(() => cardValue(ins), { message: `${tag}: installs`, ...T }).toBe(io.total);
   await expect(splitValue(ins, 'android'), `${tag}: installs Android`).toHaveText(io.android);
   await expect(splitValue(ins, 'ios'), `${tag}: installs iPhone`).toHaveText(io.ios);
   await expect(splitValue(ins, 'tv'), `${tag}: installs TV`).toHaveText(io.tv);
   await expect(ins.getByTestId('ekd-what'), `${tag}: installs days`).toHaveText(io.line);
+}
+
+/** The Free → Paid and Master Class cards equal the oracle `o`, waiting for any older read. */
+async function expectPaid(page: Page, o: Oracle, tag: string): Promise<void> {
+  const T = { timeout: 90_000 };
+  const pa = page.getByTestId('ekd-card-paid'), mc = page.getByTestId('ekd-card-masterclass');
+  await expect.poll(() => cardValue(pa), { message: `${tag}: Free → Paid`, ...T }).toBe(want(o.paid?.total));
+  if (o.paid) {
+    await expect(pa.getByTestId('ekd-what'), `${tag}: who moved, out of how many sign-ups`).toHaveText(o.paid.line);
+    for (const s of SURFACES) await expectSplit(pa, s, o.paid.split[s], `${tag}: Free → Paid`);
+  }
+  await expect.poll(() => cardValue(mc), { message: `${tag}: Master Class purchases`, ...T }).toBe(want(o.masterclass?.total));
+  if (o.masterclass) await expect(mc.getByTestId('ekd-what'), `${tag}: the amount and the buyers`).toHaveText(o.masterclass.line);
 }
 
 async function openKpis(page: Page): Promise<void> {
@@ -541,7 +605,7 @@ async function pillOf(owner: Locator): Promise<Pill> {
 const gapOf = (a: Pill, b: Pill) => ({ x: Math.max(a.x0 - b.x1, b.x0 - a.x1), y: Math.max(a.y0 - b.y1, b.y0 - a.y1) });
 
 /** runQuery requests: which collection and which date span (timestamps for the date fields, strings for installs). */
-interface Q { collection: string; from?: string; to?: string; }
+interface Q { collection: string; field?: string; from?: string; to?: string; }
 function parseQuery(body: string | null): Q {
   try {
     const sq = JSON.parse(body || '{}')?.structuredQuery || {};
@@ -550,6 +614,7 @@ function parseQuery(body: string | null): Q {
     const val = (f: any) => { const v = f?.fieldFilter?.value || {}; return v.timestampValue ?? v.stringValue; };
     return {
       collection: sq.from?.[0]?.collectionId || '',
+      field: filters[0]?.fieldFilter?.field?.fieldPath,
       from: val(filters.find(f => f?.fieldFilter?.op === 'GREATER_THAN_OR_EQUAL')),
       to: val(filters.find(f => f?.fieldFilter?.op === 'LESS_THAN')),
     };
@@ -743,6 +808,7 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
       await expect(page.getByTestId('ekd-card-completion').getByTestId('ekd-card-empty')).toContainText('No plays in this period yet');
       await expect(page.getByTestId('ekd-card-retention').getByTestId('ekd-card-empty')).toContainText('Nobody signed up in the week before this period');
       await expect(page.getByTestId('ekd-top-empty')).toContainText('No videos were watched in this period yet');
+      await expect(page.getByTestId('ekd-card-paid').getByTestId('ekd-card-empty')).toContainText('No sign-ups, and nobody moved to paid, in this period yet');
       await expect(page.locator('[data-testid="ekd-page"]'), 'EKD-05: never NaN').not.toContainText('NaN');
       // An all-zero chart is still drawn, flat on the baseline, with nothing marked as the peak.
       const g = await chartValues(page.getByTestId('ekd-signups-chart'));
@@ -779,7 +845,7 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     expect(installsOracle('30d').total, 'EKD-06 oracle sanity: 30 days excludes today and day 40').toBe(fmtCount(9 + 2 + 6 + 4 + 4 + 4 + 9 + 8 + 9 + 8 + 5 + 6 + 8 + 7 + 3 + 1 + 5 + 7 + 1 + 7 + 4 + 0 + 0));
 
     // Every card and Top videos explains itself: keyboard focus shows the (i) panel, Esc closes it.
-    await expect(page.getByTestId('ekd-info'), 'EKD-06: six cards + Top videos have an (i)').toHaveCount(7);
+    await expect(page.getByTestId('ekd-info'), 'EKD-06: eight cards + Top videos have an (i)').toHaveCount(9);
     const tip = ins.getByTestId('ekd-info-text');
     await expect(tip, 'EKD-06: the panel is closed at first').toBeHidden();
     await ins.getByTestId('ekd-info').focus();
@@ -1172,10 +1238,12 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     expect(of('content analytics').length, 'EKD-12: watches read once more').toBeGreaterThan(0);
     expect(span('content analytics'), 'EKD-12: watches — the range plus the 7 days retention looks ahead').toEqual({ from: startMs, to: endMs + 7 * DAY });
     expect(span('new_user_data'), 'EKD-12: sign-ups — the range plus its retention cohort (7 days before)').toEqual({ from: startMs - 7 * DAY, to: endMs });
+    expect(of('workshoppaymentlog').map(q => [t(q.from), t(q.to)]), 'EKD-12: Master Class payments — the range itself, once').toEqual([[startMs, endMs]]);
+    expect(of('new_user_data').filter(q => q.field === 'movedon').map(q => [t(q.from), t(q.to)]), 'EKD-12: moves to paid — the range itself, once').toEqual([[startMs, endMs]]);
     expect(span('loginlog'), 'EKD-12: app logins — from the range up to where the open-time read starts').toEqual({ from: startMs, to: watchBase });
     expect(of('eiflixinstalls').map(q => [q.from, q.to]), 'EKD-12: store days — the range up to the open-time read (40 days back), and the 11 days before it (the change line)')
       .toEqual([[from, istDate(now, 40)], [istDate(now, OLD_FROM_BACK + 11), from]]);
-    for (const q of older.filter(x => ['content analytics', 'new_user_data', 'loginlog'].includes(x.collection))) {
+    for (const q of older.filter(x => ['content analytics', 'new_user_data', 'loginlog', 'workshoppaymentlog'].includes(x.collection))) {
       const limit = q.collection === 'new_user_data' ? signupBase : watchBase;
       expect(t(q.to), `EKD-12: ${q.collection} ${q.from}–${q.to} stays before the open-time read`).toBeLessThanOrEqual(limit);
     }
@@ -1501,5 +1569,132 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     const today = istDate(Date.now(), 0);
     await applyRange(page, today, today);
     await isNa('EKD-18 a range of today alone');
+  });
+
+  test('EKD-19 Free → Paid conversion: people moved to paid ÷ sign-ups of the same period; waits and fails alone', async ({ page }) => {
+    expected = [/EiFlix KPIs: the paid read failed/, /status of 500/];
+    const pa = page.getByTestId('ekd-card-paid');
+    const isMove = (q: Q) => q.field === 'movedon';
+    const hold = await interceptRunQuery(page, 'new_user_data', 'hold', isMove);
+    try {
+      await openKpis(page);
+      await expect(page.getByTestId('ekd-card-signups').getByTestId('ekd-total'), 'EKD-19: Sign-ups does not wait for it').toBeVisible({ timeout: 60_000 });
+      await expect.poll(() => hold.seen(), { message: 'EKD-19: the read of the moves is held' }).toBeGreaterThan(0);
+      await expect(pa.getByTestId('ekd-card-loading'), 'EKD-19: the card waits for its own read').toBeVisible();
+    } finally {
+      hold.release();
+      await hold.dispose();
+    }
+    const o7 = await oracle('7d');
+    // [PRECONDITIONS] the two seeded moves of the week are in; the unmarked and the undated people are in the database.
+    expect(o7.paid!.n, 'EKD-19 precondition: the seeded moves').toBeGreaterThanOrEqual(2);
+    const fs = db() as any;
+    const unmarked = (await fs.collection('new_user_data').doc(P.unmarked).get()).data();
+    expect([unmarked.movedtoexist, !!unmarked.movedon], 'EKD-19 precondition: dated but not marked').toEqual([false, true]);
+    const allMarked = (await fs.collection('new_user_data').where('movedtoexist', '==', true).get()).docs;
+    expect(allMarked.some((d: any) => d.id === P.undated && !d.get('movedon')), 'EKD-19 precondition: marked but not dated').toBe(true);
+    await expectPaid(page, o7, 'EKD-19 Last 7 days');
+    await expect(pa, 'EKD-19: the card is named').toContainText('Free → Paid conversion');
+    await page.getByTestId('ekd-period-today').click();
+    await expectPaid(page, await oracle('today'), 'EKD-19 Today');
+    await page.getByTestId('ekd-period-30d').click();
+    await expectPaid(page, await oracle('30d'), 'EKD-19 Last 30 days');
+    const old = oldRange();
+    const oOld = await oracle(old);
+    expect([oOld.paid!.n, oOld.masterclass!.n], 'EKD-19 precondition: one move and one payment in the older range').toEqual([1, 1]);
+    await applyRange(page, old.from, old.to);
+    await expectPaid(page, oOld, 'EKD-19 older range');
+
+    // Its read fails: only this card says so, and Try again brings it back.
+    await page.getByTestId('ekd-period-7d').click();
+    const fail = await interceptRunQuery(page, 'new_user_data', 'fail', isMove);
+    try {
+      await page.getByTestId('ekd-refresh').click();
+      await expect(pa.getByTestId('ekd-card-error'), 'EKD-19: the card says it failed').toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('ekd-card-signups').getByTestId('ekd-total'), 'EKD-19: Sign-ups is fine').toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('ekd-card-masterclass').getByTestId('ekd-total'), 'EKD-19: Master Class is fine').toBeVisible({ timeout: 60_000 });
+      await fail.dispose();
+      await pa.getByTestId('ekd-retry').click();
+      await expectPaid(page, await oracle('7d'), 'EKD-19 after Try again');
+    } finally {
+      await fail.dispose().catch(() => undefined);
+    }
+  });
+
+  test('EKD-20 Master Class purchases: captured payments, their total and the buyers; fails alone; none says so', async ({ page }) => {
+    expected = [/EiFlix KPIs: the payments read failed/, /status of 500/];
+    const mc = page.getByTestId('ekd-card-masterclass');
+    const fail = await interceptRunQuery(page, 'workshoppaymentlog', 'fail');
+    try {
+      await openKpis(page);
+      await expect(mc.getByTestId('ekd-card-error'), 'EKD-20: the card says it failed').toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('ekd-card-paid').getByTestId('ekd-total'), 'EKD-20: Free → Paid does not depend on it').toBeVisible({ timeout: 60_000 });
+      await fail.dispose();
+      await mc.getByTestId('ekd-retry').click();
+      const o7 = await oracle('7d');
+      // [PRECONDITIONS] three seeded payments this week by two people; the failed one and the 35-day-old one are there too.
+      expect(o7.masterclass!.n, 'EKD-20 precondition: the seeded payments').toBeGreaterThanOrEqual(3);
+      const fs = db() as any;
+      expect((await fs.collection('workshoppaymentlog').doc(`${RUN}_kpi_pay_failed`).get()).get('status'), 'EKD-20 precondition: a failed payment this week').toBe('failed');
+      await expectPaid(page, o7, 'EKD-20 Last 7 days');
+      await expect(mc, 'EKD-20: the card is named').toContainText('Master Class purchases');
+    } finally {
+      await fail.dispose().catch(() => undefined);
+    }
+    for (const p of ['today', '30d'] as const) {
+      if (p === 'today') await page.getByTestId('ekd-period-today').click();
+      else await page.getByTestId('ekd-period-30d').click();
+      await expectPaid(page, await oracle(p), `EKD-20 ${p}`);
+    }
+    // On a phone the (i) panel of both cards stays on the screen.
+    const size = page.viewportSize()!;
+    await page.setViewportSize({ width: 375, height: 812 });
+    for (const c of [mc, page.getByTestId('ekd-card-paid')]) {
+      await c.getByTestId('ekd-info').focus();
+      await expect(c.getByTestId('ekd-info-text')).toBeVisible();
+      const box = (await c.getByTestId('ekd-info-text').boundingBox())!;
+      expect(box.x, 'EKD-20 phone: the (i) panel is not cut off on the left').toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, 'EKD-20 phone: … nor on the right').toBeLessThanOrEqual(375);
+      await page.keyboard.press('Escape');
+    }
+    await page.setViewportSize(size);
+    const none = await interceptRunQuery(page, 'workshoppaymentlog', 'empty');
+    try {
+      await page.getByTestId('ekd-refresh').click();
+      await expect(mc.getByTestId('ekd-card-empty'), 'EKD-20: no purchases says so').toHaveText('No Master Class purchases in this period yet.', { timeout: 60_000 });
+      await expect(page.getByTestId('ekd-page'), 'EKD-20: never NaN').not.toContainText('NaN');
+    } finally {
+      await none.dispose();
+    }
+  });
+
+  test('EKD-21 the same days give the same Free → Paid and Master Class numbers on the EiFlix operations dashboard', async ({ page }) => {
+    // The operations dashboard counts days in the browser's own time zone; its users are in India, and so is this screen.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Kolkata' });
+    await openKpis(page);
+    await waitReady(page);
+    const pa = page.getByTestId('ekd-card-paid'), mc = page.getByTestId('ekd-card-masterclass');
+    const read = async () => ({
+      paid: Number(/^([\d,]+) new users? moved to paid/.exec(flat(await pa.getByTestId('ekd-what').textContent()))?.[1].replace(/,/g, '')),
+      purchases: Number(/^([\d,]+)/.exec(flat(await mc.getByTestId('ekd-total').textContent()))?.[1].replace(/,/g, '')),
+      rupees: /^(₹[\d,.]+)/.exec(flat(await mc.getByTestId('ekd-what').textContent()))?.[1],
+    });
+    const now = Date.now();
+    const from = istDate(now, 6), to = istDate(now, 0);
+    await expectPaid(page, await oracle('7d'), 'EKD-21 here');
+    const here = await read();
+    expect(here.paid, 'EKD-21 precondition: people moved this week').toBeGreaterThanOrEqual(2);
+    expect(here.purchases, 'EKD-21 precondition: purchases this week').toBeGreaterThanOrEqual(3);
+    expect(here.rupees, 'EKD-21 precondition: a total with paise, so rounding on one screen would show').toMatch(/\.\d+$/);
+
+    await page.goto('/eiflixoperationsdashboard', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('eif-users-range-from'), 'EKD-21: the operations dashboard opens').toBeVisible({ timeout: 60_000 });
+    const opsCard = (title: string) => page.getByTestId('eif-open-panel-1').filter({ hasText: title });
+    await page.getByTestId('eif-users-range-from').fill(from);
+    await page.getByTestId('eif-users-range-to').fill(to);
+    await expect(opsCard('New Users to Paid'), 'EKD-21: the same people').toHaveAttribute('aria-label', `New Users to Paid, ${here.paid} users. Open details panel`, { timeout: 60_000 });
+    await expect(opsCard('Master Class Purchase'), 'EKD-21: the same payments').toHaveAttribute('aria-label', `Master Class Purchase, ${here.purchases} users. Open details panel`, { timeout: 60_000 });
+    await expect(opsCard('Master Class Purchase').getByTestId('eif-mc-card-amount'), 'EKD-21: the same amount').toHaveText(here.rupees!);
   });
 });
