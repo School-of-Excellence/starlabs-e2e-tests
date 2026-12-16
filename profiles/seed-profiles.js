@@ -428,6 +428,9 @@ const ROUTES = [
   // segment-board.spec.ts (SGB-*): reads participant metadata / journey / products / modes, writes
   // segmentboardconfig + segmentboardlist (run-named docs only; see seed-segment-board.js).
   { route: '/segmentboard', label: 'Segment Board' },
+  // my-forms.spec.ts (MFS-*, MFC-*): the spec seeds its own data, see seed-my-forms.js.
+  { route: '/my-forms', label: 'My Forms' },
+  { route: '/my-forms-config', label: 'My Forms settings' },
 ];
 
 async function seedProfiles() {
@@ -785,6 +788,7 @@ async function teardownProfiles() {
   const db = admin.firestore();
   await cleanupSpecSegments(db);   // the segments the SGB spec created through the app (no testrunid)
   let n = await seed.teardownCollections(db, SEEDED, TESTRUNID);
+  n += await require('./seed-my-forms').removeMyForms();   // leftovers of an interrupted my-forms.spec.ts
   // Forms DB sweep (named-DB handle).
   const { getFirestore } = require('firebase-admin/firestore');
   const formsDb = getFirestore(admin.app(), 'firestore-forms');
