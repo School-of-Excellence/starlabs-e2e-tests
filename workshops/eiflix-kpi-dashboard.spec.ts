@@ -83,6 +83,9 @@
 //           On a phone the (i) panel of both new cards stays on the screen.
 //   EKD-21  The same 7 days give the same numbers here and on the EiFlix operations dashboard itself (typed as a range
 //           there): the people moved to paid, the Master Class purchases and their ₹ total.
+//   EKD-22  Top videos on a phone (375) and an upright tablet (768): each video is a block — no word of a name is broken,
+//           every number is on the screen with its word (1 viewer / 3 viewers), nothing scrolls sideways, and the values
+//           are the laptop's. On a phone no (i) panel leaves the screen. Back at 1440 it is the table again, one line a row.
 //
 // Recon (starlabs-angular src/app/New-Workshop/eiflix-kpi-dashboard/): eiflix-kpi.engine.ts (the math), eiflix-kpi.data.ts
 // (REST runQuery reads: new_user_data.created and .movedon, workshoppaymentlog.datetime, `content analytics`.logdate,
@@ -1700,5 +1703,79 @@ test.describe('EiFlix KPI dashboard (/eiflixkpidashboard)', () => {
     await expect(opsCard('New Users to Paid'), 'EKD-21: the same people').toHaveAttribute('aria-label', `New Users to Paid, ${here.paid} users. Open details panel`, { timeout: 60_000 });
     await expect(opsCard('Master Class Purchase'), 'EKD-21: the same payments').toHaveAttribute('aria-label', `Master Class Purchase, ${here.purchases} users. Open details panel`, { timeout: 60_000 });
     await expect(opsCard('Master Class Purchase').getByTestId('eif-mc-card-amount'), 'EKD-21: the same amount').toHaveText(here.rupees!);
+  });
+
+  test('EKD-22 Top videos on a phone or a tablet: one readable block per video, nothing cut off; the laptop keeps its table', async ({ page }) => {
+    await openKpis(page);
+    await waitReady(page);
+    const top = page.getByTestId('ekd-top-videos');
+    const rows = top.getByTestId('ekd-top-row');
+    await expect(rows.filter({ has: page.getByTestId('ekd-top-name').filter({ hasText: V.unk.name }) }), 'EKD-22 precondition: a long name is listed').toHaveCount(1);
+    const read = async () => {
+      const out: Array<Record<string, string>> = [];
+      for (let i = 0, n = await rows.count(); i < n; i++) {
+        const r = rows.nth(i);
+        out.push({
+          name: flat(await r.getByTestId('ekd-top-name').textContent()), watch: flat(await r.getByTestId('ekd-top-watch').textContent()),
+          viewers: flat(await r.getByTestId('ekd-top-viewers').textContent()), plays: flat(await r.getByTestId('ekd-top-plays').textContent()),
+          completion: flat(await r.getByTestId('ekd-top-completion').textContent()),
+        });
+      }
+      return out;
+    };
+    const laptop = await read();
+    expect(laptop.some(r => r.viewers === '1') && laptop.some(r => Number(r.viewers) > 1), 'EKD-22 precondition: one viewer, and several').toBe(true);
+    const size = page.viewportSize()!;
+    /** The word a narrow screen adds after a number (the laptop has column titles instead). */
+    const word = (l: Locator, where = '::after') => l.evaluate((e, w) => getComputedStyle(e, w).content.replace(/["·]/g, '').trim(), where);
+    expect(laptop.some(r => r.completion === '—'), 'EKD-22 precondition: a video with no completion figure').toBe(true);
+
+    for (const width of [375, 768]) {
+      const at = `EKD-22 at ${width}`;
+      await page.setViewportSize({ width, height: 1000 });
+      expect(await read(), `${at}: the same videos and numbers as on a laptop`).toEqual(laptop);
+      for (let i = 0; i < laptop.length; i++) {
+        const r = rows.nth(i), what = `${at}, "${laptop[i].name}"`;
+        const broken = await r.getByTestId('ekd-top-name').evaluate(e => {
+          const t = e.firstChild as Text, bad: string[] = [];
+          for (const m of t.data.matchAll(/\S+/g)) {
+            const g = document.createRange();
+            g.setStart(t, m.index!); g.setEnd(t, m.index! + m[0].length);
+            if (new Set([...g.getClientRects()].map(b => Math.round(b.top))).size > 1) bad.push(m[0]);
+          }
+          return bad;
+        });
+        expect(broken, `${what}: no word of the name is broken`).toEqual([]);
+        const cells = { watch: r.getByTestId('ekd-top-watch'), viewers: r.getByTestId('ekd-top-viewers'), plays: r.getByTestId('ekd-top-plays'), completion: r.getByTestId('ekd-top-completion') };
+        for (const [k, c] of Object.entries(cells)) {
+          const b = (await c.boundingBox())!;
+          expect(b.x >= 0 && b.x + b.width <= width, `${what}: ${k} is on the screen (${Math.round(b.x)}–${Math.round(b.x + b.width)})`).toBe(true);
+        }
+        expect(await word(cells.viewers), `${what}: the number says what it is`).toBe(laptop[i].viewers === '1' ? 'viewer' : 'viewers');
+        expect(await word(cells.plays), `${what}: the number says what it is`).toBe(laptop[i].plays === '1' ? 'play' : 'plays');
+        if (laptop[i].completion === '—') expect(await word(cells.completion, '::before'), `${what}: no figure reads "completion —"`).toBe('completion');
+        else expect(await word(cells.completion), `${what}: the number says what it is`).toBe('completed');
+      }
+      const [inner, outer] = await top.locator('table').evaluate(e => [e.parentElement!.scrollWidth, e.parentElement!.clientWidth]);
+      expect(inner, `${at}: the list does not scroll sideways`).toBeLessThanOrEqual(outer);
+      await shoot(page, `built-top-${width}.png`);
+    }
+
+    // A phone: every (i) panel, open or closed, stays inside the screen, so the dashboard is no wider than the phone.
+    await page.setViewportSize({ width: 375, height: 1000 });
+    const infos = await page.getByTestId('ekd-info').count();
+    for (let i = 0; i < infos; i++) {
+      await page.getByTestId('ekd-info').nth(i).focus();
+      const b = (await page.getByTestId('ekd-info-text').nth(i).boundingBox())!;
+      expect(b.x >= 0 && b.x + b.width <= 375, `EKD-22: (i) panel ${i + 1} is on the screen (${Math.round(b.x)}–${Math.round(b.x + b.width)})`).toBe(true);
+      await page.keyboard.press('Escape');
+    }
+    expect(await page.getByTestId('ekd-page').evaluate(e => e.scrollWidth), 'EKD-22: the dashboard is no wider than the phone').toBeLessThanOrEqual(375);
+
+    await page.setViewportSize(size);
+    await expect(top.locator('thead'), 'EKD-22: the laptop has its column titles').toBeVisible();
+    const tops = await rows.first().evaluate(e => [...e.children].map(c => Math.round(c.getBoundingClientRect().top)));
+    expect(new Set(tops).size, 'EKD-22: on a laptop a video is one line').toBe(1);
+    expect(await rows.first().getByTestId('ekd-top-viewers').evaluate(e => getComputedStyle(e, '::after').content), 'EKD-22: no extra word there').toBe('none');
   });
 });
