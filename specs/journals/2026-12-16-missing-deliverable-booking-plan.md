@@ -21,3 +21,9 @@ and pass on the new one.
 ## Not covered here
 - The failed-save message: the emulator can't reject the commit. Unit-tested in the app.
 - A booking still writes back the copy of the sequence read when the participant was picked. Open in the app journal.
+
+## DPS-01 was skipped on its first CI run (2026-12-16)
+The run was green without it. The spec named `pds-product-select-1` and `pds-delivery-delete-0`; the app builds those ids in
+code, so `landed-specs.cjs` took them for hooks that hadn't landed and skipped the file. It now finds the row buttons by
+prefix (`[data-testid^="pds-delivery-delete-"]`), like the atc suite. A green run doesn't show this: compare the passed
+count, or read the "spec file(s) skipped" table in the run summary.
