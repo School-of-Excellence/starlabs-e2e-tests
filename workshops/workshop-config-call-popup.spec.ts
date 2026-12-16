@@ -13,9 +13,8 @@
 //           NEGATIVE CONTROL: the other Zoom call, whose Show popup was switched on and off again, saves none of the
 //           three keys, and no activity gains sendmessage / offermessage. The WATI list was read once, from the
 //           account in classify/eventwati (the request carried its server id and key). Reload → every value comes back.
-//   WCP-02  Offer "Enable send message", end to end. NEGATIVE CONTROL: a video activity has no such toggle. Turning it
-//           on with no template blocks the save ("No WATI or email template chosen") and flags both pickers and the
-//           activity; picking a WATI and an email template and filling their variables makes it saveable. Save writes
+//   WCP-02  Offer "Enable send message", end to end. NEGATIVE CONTROL: a video activity has no such toggle. With it
+//           on, picking a WATI and an email template and filling their variables makes it saveable. Save writes
 //           sendmessage: true + offermessage { watitemplate, watimessage, emailtemplate, emailmessage } on that offer
 //           only (NEGATIVE CONTROLS: the video and the other, never-enabled offer gain neither key; no set gains a
 //           popup). Reload → the toggle, both templates and every value come back.
@@ -25,8 +24,7 @@
 //           exactly those keys; every other stored value survives.
 //   WCP-04  Clear: clearing the popup's WATI and email templates saves them empty (texts and second survive);
 //           clearing an offer's WATI template while its email stays saves the WATI side empty. Clearing the offer's
-//           email too blocks the save (no template on either channel) until Enable send message is switched off — and
-//           an offer switched off with nothing chosen saves neither key.
+//           email too and switching Enable send message off saves neither key. (On with nothing chosen: WVP-06.)
 //   WCP-05  Changing an offer's type empties its message. "Keep" in the confirm leaves it untouched; "Change type" to
 //           Note removes the send-message section; back to Offer, the toggle is off, nothing is chosen and the values
 //           are forgotten (a re-picked template's rows are blank, not the stored values). Saved: the activity has no
@@ -464,17 +462,13 @@ test.describe('Workshop editor — Zoom call popup + offer "Enable send message"
 
     await offer.getByTestId('wc1-offer-sendmessage').click();
     await expect(offer.getByTestId('wc1-offer-sendmessage')).toHaveClass(isOn);
-    await expectBlocked(page, 'Set 3 activity 1 message: No WATI or email template chosen', 'WCP-02 (on, nothing chosen)');
-    await expect(offer.getByTestId('wc1-offer-watitemplate'), 'WCP-02: the WATI picker is flagged').toHaveClass(isError);
-    await expect(offer.getByTestId('wc1-offer-emailtemplate'), 'WCP-02: the email picker is flagged').toHaveClass(isError);
-    await expect(offer.locator('.act-head .dot-err'), 'WCP-02: the activity says why').toHaveAttribute('title', 'No WATI or email template chosen');
 
     await offer.getByTestId('wc1-offer-watitemplate').click();
     await expect(offer.getByTestId('wc1-offer-wati-pick'), 'WCP-02: the same approved list').toHaveCount(2);
     await expect(offer.getByTestId('wc1-offer-wati-retry'), 'WCP-02: loaded — no Retry').toHaveCount(0);
     await offer.getByTestId('wc1-offer-wati-pick').filter({ hasText: TPL.offer }).click();
     await expect(offer.getByTestId('wc1-offer-watitemplate')).toContainText(TPL.offer);
-    await expect(offer.getByTestId('wc1-offer-watitemplate'), 'WCP-02: no longer flagged').not.toHaveClass(isError);
+    await expect(offer.getByTestId('wc1-offer-watitemplate'), 'WCP-02: an approved template is not flagged').not.toHaveClass(isError);
     await expect.poll(() => keysOf(offer, 'WATI message'), 'WCP-02: WATI rows').toEqual(['offer_code', 'name']);
     await expect(offer.getByTestId('wc1-offer-wati-remove')).toHaveCount(0);
     await expectBlocked(page, 'Set 3 activity 1 message: WATI variable "offer_code" has no value', 'WCP-02 (blank WATI var)');
@@ -582,7 +576,7 @@ test.describe('Workshop editor — Zoom call popup + offer "Enable send message"
     expect(b?.offermessage, 'WCP-03: and keeps its message').toEqual(STORED.offerB);
   });
 
-  test('WCP-04 Clear empties a channel; an offer left with no template blocks until Enable send message is off', async ({ page }) => {
+  test('WCP-04 Clear empties a channel; an offer switched off with no template keeps neither key', async ({ page }) => {
     test.setTimeout(180_000);
     await seedWorld('stored');
 
@@ -625,11 +619,10 @@ test.describe('Workshop editor — Zoom call popup + offer "Enable send message"
       watitemplate: '', watimessage: {}, emailtemplate: MAIL.offer.id, emailmessage: STORED.offerA.emailmessage,
     });
 
-    // [NEGATIVE] nothing on either channel while on → blocked
+    // nothing on either channel (allowed: WVP-06), then switched off
     await offer.getByTestId('wc1-offer-emailtemplate').click();
     await offer.getByTestId('wc1-offer-email-clear').click();
     await expect(offer.getByTestId('wc1-offer-email-value')).toHaveCount(0);
-    await expectBlocked(page, 'Set 3 activity 1 message: No WATI or email template chosen', 'WCP-04 (both cleared)');
     await offer.getByTestId('wc1-offer-sendmessage').click();
     await expect(offer.getByTestId('wc1-offer-sendmessage')).not.toHaveClass(isOn);
     await expect(offer.getByTestId('wc1-offer-watitemplate'), 'WCP-04: off hides the pickers').toHaveCount(0);

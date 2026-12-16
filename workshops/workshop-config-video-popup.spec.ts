@@ -25,6 +25,11 @@
 //   WVP-05  The offer activity's Button name (operator ask, same day): saved as a string on that offer, '' when blank, back
 //           after reload; a type change empties it. NEGATIVE CONTROLS: no other activity type gets the key, and the offer's
 //           other fields and message stay as they were.
+//   WVP-06  Both templates are optional (operator, 2026-12-16: "some has only wati some has only email and some has both and
+//           some dont have anything"). A Zoom call popup, a video popup and an offer message, each stored in all four mixes:
+//           nothing is flagged, the curriculum saves, and every one is saved exactly as stored. An offer switched on with
+//           nothing chosen is not flagged and saves too. NEGATIVE CONTROL: a chosen template with a blank variable still
+//           blocks the save.
 //
 // Recon (starlabs-angular, working tree): src/app/New-Workshop/workshop-configurationv2/challenges/
 //   workshop-challengesv2.component.ts — channel (the activity's type decides popup / offermessage) / popupProblem /
@@ -44,7 +49,8 @@
 //   (asserted ABSENT: the emulator read cannot be made to fail), wc1-video-popup-email-clear, wc1-video-popup-email-value,
 //   wc1-video-popup-email-remove, wc1-offer-button.
 // Reused: wc1-set-set-type-13, wc1-set-set-type-14, wc1-toggle-set-10, wc1-toggle-act-25, wc1-toggle-popover-28,
-//   wc1-change-activity-type-29, wc1-offer-watitemplate, wc1-offer-wati-value, wc1-save-challenges-page-61, wc1-button-64,
+//   wc1-change-activity-type-29, wc1-offer-sendmessage, wc1-offer-watitemplate, wc1-offer-wati-pick, wc1-offer-wati-clear,
+//   wc1-offer-emailtemplate, wc1-offer-wati-value, wc1-save-challenges-page-61, wc1-button-64,
 //   wc1-button-65, wc1-answer-confirm-67, wc1-answer-confirm-68.
 import { test, expect, Page, Locator, Route } from '@playwright/test';
 import { installWshopStubs, loginAsWshopAdmin } from './support/wshop';
@@ -468,5 +474,57 @@ test.describe('Workshop editor — video activity popup', () => {
     await saveCurriculum(page, 'WVP-05 (blank)');
     saved = await savedSet();
     expect(actOf(saved, OFFER).buttonname, 'WVP-05: blank is an empty string').toBe('');
+  });
+
+  test('WVP-06 WATI only, email only, both or none: Zoom call popup, video popup and offer all save as they are', async ({ page }) => {
+    test.setTimeout(180_000);
+    await seedWorld(false);
+    const wati = { watitemplate: TPL.other, watimessage: { offer_code: 'MIX10' } };
+    const mail = { emailtemplate: MAIL.ok.id, emailmessage: { name: '{{name}}', cta_link: 'https://example.com/wvp-mix' } };
+    const noWati = { watitemplate: '', watimessage: {} };
+    const noMail = { emailtemplate: '', emailmessage: {} };
+    const MIXES: Record<string, any> = { wati: { ...wati, ...noMail }, email: { ...noWati, ...mail }, both: { ...wati, ...mail }, none: { ...noWati, ...noMail } };
+    const popupWith = (mix: any) => ({ showpopup: true, showpopupat: 5, popup: { title: 'Mix', description: '', buttonname: 'Open', link: '', ...mix } });
+    const offerWith = (mix: any) => ({ sendmessage: true, offermessage: mix });
+    const id = (kind: string, mix: string) => `${RUN}_wvp_mix_${kind}_${mix}`;
+    const PLAIN = `${RUN}_wvp_mix_offer_plain`;
+    const names = Object.keys(MIXES);
+    await (db() as any).collection('workshopconfiguration').doc(W).update({ challenges: [
+      { type: 'challenge', challengeid: C0, heading: HEAD, subheading: 'Day', challenges: [
+        ...names.map((m) => ({ type: 'video', challengeid: id('video', m), name: `Video ${m}`, description: '', ...popupWith(MIXES[m]) })),
+        ...names.map((m) => ({ type: 'offer', challengeid: id('offer', m), name: `Offer ${m}`, description: '', ...offerWith(MIXES[m]) })),
+        { type: 'offer', challengeid: PLAIN, name: 'Offer plain', description: '' },
+      ] },
+      ...names.map((m) => ({ type: 'zoomcall', challengeid: id('call', m), heading: `Call ${m}`, subheading: '', challenges: [], ...popupWith(MIXES[m]) })),
+    ] });
+
+    await loginAsWshopAdmin(page);
+    const set = await openEditor(page);
+    const offer = await openAct(set, PLAIN);
+    await offer.getByTestId('wc1-offer-sendmessage').click();
+    await expect(offer.getByTestId('wc1-offer-sendmessage'), 'WVP-06: switched on').toHaveClass(isOn);
+
+    // NEGATIVE: the lists are loaded and the variable check still works…
+    await offer.getByTestId('wc1-offer-watitemplate').click();
+    await offer.getByTestId('wc1-offer-wati-pick').filter({ hasText: TPL.other }).click();
+    await expectBlocked(page, 'Set 1 activity 9 message: WATI variable "offer_code" has no value', 'WVP-06 (a chosen template, blank variable)');
+    // …and with nothing chosen again, nothing is flagged anywhere
+    await offer.getByTestId('wc1-offer-watitemplate').click();
+    await offer.getByTestId('wc1-offer-wati-clear').click();
+    await expect(offer.getByTestId('wc1-offer-watitemplate'), 'WVP-06: the empty WATI picker is not flagged').not.toHaveClass(isError);
+    await expect(offer.getByTestId('wc1-offer-emailtemplate'), 'WVP-06: nor the email one').not.toHaveClass(isError);
+    await expect(page.locator('.dot-err'), 'WVP-06: no set or activity is flagged').toHaveCount(0);
+    await saveCurriculum(page, 'WVP-06');
+
+    const saved = ((await getDoc('workshopconfiguration', W)) as any).challenges as any[];
+    const c0 = saved.find((x) => x.challengeid === C0);
+    for (const m of names) {
+      expect(popupOf(actOf(c0, id('video', m))), `WVP-06: video, ${m}`).toEqual(popupWith(MIXES[m]));
+      const o = actOf(c0, id('offer', m));
+      expect({ sendmessage: o.sendmessage, offermessage: o.offermessage }, `WVP-06: offer, ${m}`).toEqual(offerWith(MIXES[m]));
+      expect(popupOf(saved.find((x) => x.challengeid === id('call', m))), `WVP-06: Zoom call, ${m}`).toEqual(popupWith(MIXES[m]));
+    }
+    const plain = actOf(c0, PLAIN);
+    expect({ sendmessage: plain.sendmessage, offermessage: plain.offermessage }, 'WVP-06: on with nothing chosen').toEqual(offerWith(MIXES.none));
   });
 });
