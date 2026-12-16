@@ -8,6 +8,8 @@
 // no deliverables doc. ANTI-CIRCULARITY: the seed writes the BAD list; the cleaned list, NEXT → ready and the deleted
 // REMOVE record are written by the app and read back with the Admin SDK. KEPT (same product as the bad entries) is the
 // control: a save that simply dropped the cancelled product's list would lose it.
+// Row buttons are found by prefix: the app numbers them in code ('pds-product-select-' + i), and CI skips a whole spec file
+// that names an id it can't find written out in the app (scripts/readiness/landed-specs.cjs).
 // The failed-save message needs a rejected commit, which the emulator can't give; it is unit-tested in the app.
 import { test, expect } from '@playwright/test';
 import { installJourneyStubs, attachJourneyGuard, loginAsJourneyAdmin, journeyNames } from './support/journey';
@@ -36,18 +38,20 @@ test.describe('Journey — Delivery plan (a list naming deleted records can be o
     await loginAsJourneyAdmin(page);
     await page.goto(`/participantdeliverysequence/${DPL.PF}`, { waitUntil: 'domcontentloaded' });
 
+    const products = page.locator('[data-testid^="pds-product-select-"]');
+    const steps = page.locator('[data-testid^="pds-delivery-delete-"]');   // one per step of the open product
+
     // The cancelled product opens and shows only the entry that has a record.
     await expect(page.getByText(`${journeyNames.product2} - cancelled`)).toBeVisible({ timeout: 30_000 });
-    await page.getByTestId('pds-product-select-1').click();
-    await expect(page.getByTestId('pds-delivery-delete-0')).toBeVisible();
-    await expect(page.getByTestId('pds-delivery-delete-1')).toHaveCount(0);
+    await products.nth(1).click();
+    await expect(steps).toHaveCount(1);
 
     // Remove one step of the active product; nothing is deleted until the save.
-    await page.getByTestId('pds-product-select-0').click();
-    await expect(page.getByTestId('pds-delivery-delete-2')).toBeVisible();
+    await products.nth(0).click();
+    await expect(steps).toHaveCount(3);
     page.once('dialog', (d) => d.accept());
-    await page.getByTestId('pds-delivery-delete-2').click();
-    await expect(page.getByTestId('pds-delivery-delete-2')).toHaveCount(0);
+    await steps.nth(2).click();
+    await expect(steps).toHaveCount(2);
     expect(await getDoc('deliverables', DPL.D.REMOVE), 'the record stays until the plan is saved').not.toBeNull();
 
     await page.getByTestId('pds-submit').click();
