@@ -17,7 +17,7 @@
  *   installZoomStub(page, { mode: 'broken' });
  */
 import type { Page } from '@playwright/test';
-import { CallRecorder } from './stub-util';
+import { CallRecorder, cfRoute } from './stub-util';
 import { installZoomStub, type ZoomStubOptions } from './zoom.stub';
 import { installOpenViduStub, type OpenViduStubOptions } from './openvidu.stub';
 import { installFcmStub } from './fcm.stub';
@@ -40,6 +40,9 @@ export interface ExternalStubs {
   email: CallRecorder;
 }
 
+/** The Ready check's face model (blocked by default, see installAllExternalStubs). */
+export const FACE_MODEL = '**/blaze_face_short_range.tflite*';
+
 export interface InstallAllOptions {
   zoom?: ZoomStubOptions;
   openvidu?: OpenViduStubOptions;
@@ -50,6 +53,14 @@ export interface InstallAllOptions {
  * Zoom defaults to 'healthy' — pass `{ zoom: { mode: 'broken' } }` for the broken-link guard test.
  */
 export function installAllExternalStubs(page: Page, opts: InstallAllOptions = {}): ExternalStubs {
+  // Ready-check upload speed test (app plan 2026-12-16-ready-check-common-component): answer like the real
+  // function (204, body thrown away), so no test sends ~400 KB to a deployed project.
+  void page.route(cfRoute('speedProbe'), route => route.fulfill({
+    status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, authorization, content-type', 'access-control-allow-methods': 'POST, OPTIONS' },
+  }));
+  // Ready-check face detection: the pretend camera shows no person, and a call needs a face before Join. Blocking the
+  // model takes the app's own "detector can't run here" path, which never blocks. LKJ-06 unblocks it to test the rule.
+  void page.route(FACE_MODEL, route => route.abort());
   return {
     zoom: installZoomStub(page, opts.zoom),
     openvidu: installOpenViduStub(page, opts.openvidu),

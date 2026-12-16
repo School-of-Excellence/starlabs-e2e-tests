@@ -58,6 +58,8 @@ export const IGNORABLE: RegExp[] = [
   // hits it (it reaches these screens warm, via SPA nav from PAB/Validate). Recorded as a product finding
   // in the 2026-06-08 cloud-evidence journal. Anchored tightly so a genuine Firestore misuse is unaffected.
   /FirebaseError: incomplete key/i,
+  // MediaPipe's engine (Ready check face detection) prints this start-up INFO line through console.error.
+  /Created TensorFlow Lite XNNPACK delegate/i,
   // analytics / voice SDKs (no-op in test)
   /posthog/i,
   /picovoice/i,

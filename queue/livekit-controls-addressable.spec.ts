@@ -127,6 +127,20 @@ test.describe('LiveKit — interactive controls addressable + mount smoke', () =
     expect(page.getByTestId('rck-join-cam-toggle')).toBeTruthy();
     expect(page.getByTestId('rck-join-cam-off')).toBeTruthy();
     expect(page.getByTestId('rck-join-muted-note')).toBeTruthy();
+    // Lighting (app plan 2026-12-16-ready-check-common-component): the note needs a dark / backlit camera picture;
+    // the rules are unit-tested in the app (RCC-06…09).
+    expect(page.getByTestId('rck-row-light')).toBeTruthy();
+    expect(page.getByTestId('rck-light-note')).toBeTruthy();
+  });
+
+  // rcd = the Ready check as a pop-up (ready-check-dialog). No screen opens it yet (phase 2), so it is registered only.
+  test.fixme('RCD-ADDR1 Ready check pop-up addressable (no screen opens it yet)', async ({ page }) => {
+    await page.goto('/joinlivekit/coverage-probe-room', { waitUntil: 'domcontentloaded' });
+    expect(page.getByTestId('rcd-dialog')).toBeTruthy();
+    expect(page.getByTestId('rcd-close-btn')).toBeTruthy();
+    expect(page.getByTestId('rcd-hint')).toBeTruthy();
+    expect(page.getByTestId('rcd-retry-btn')).toBeTruthy();
+    expect(page.getByTestId('rcd-action-btn')).toBeTruthy();
   });
 
   test.fixme('CTB-ADDR1 UPD-ADDR1 call-tab-blocked and update-required dialogs addressable (deferred behavioral, needs a blocked pop-up or a newer published build)', async ({ page }) => {
