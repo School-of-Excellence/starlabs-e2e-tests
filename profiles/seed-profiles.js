@@ -429,7 +429,7 @@ const ROUTES = [
   // segmentboardconfig + segmentboardlist (run-named docs only; see seed-segment-board.js).
   { route: '/segmentboard', label: 'Segment Board' },
   // my-forms.spec.ts (MFS-*, MFC-*): the spec seeds its own data, see seed-my-forms.js.
-  { route: '/my-forms', label: 'My Forms' },
+  { route: '/my-forms', label: 'My Forms', participant: true },
   { route: '/my-forms-config', label: 'My Forms settings' },
 ];
 
