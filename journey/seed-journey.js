@@ -1056,6 +1056,42 @@ async function seedCoachLive(db, T) {
   }
 }
 
+// ── DELIVERY PLAN SAVE (DPS-01, journey/delivery-plan-save.spec.ts) ──────────────────────────────────
+// /participantdeliverysequence/:pid for a participant whose stored list names DELETED deliverables — production
+// 2026-12-16, "Cannot set properties of undefined (setting 'status')": the save threw on them, after its deletes had
+// already gone out. Own run tag (`<run>_dpl`), no Auth user: only the :pid is needed. Reset by the spec, not seedJourney.
+//   ACTIVE    ongoing    DONE completed · NEXT null (the save must make it ready) · REMOVE null (deleted on screen)
+//   CANCELLED cancelled  GONE1 · KEPT · GONE2 — GONE* have NO deliverables doc; KEPT is the control that must stay
+const DPL_RUN = `${TESTRUNID}_dpl`;
+const DPL = {
+  RUN: DPL_RUN, PF: `${DPL_RUN}_pf`, ACTIVE: `${DPL_RUN}_ACTIVE`, CANCELLED: `${DPL_RUN}_CANCELLED`,
+  D: Object.fromEntries(['DONE', 'NEXT', 'REMOVE', 'KEPT', 'GONE1', 'GONE2'].map((k) => [k, `${DPL_RUN}_D_${k}`])),
+};
+const DPL_SEEDED = ['participantsproduct', 'participantdeliverysequence', 'deliverables'];
+
+async function resetDeliveryPlan() {
+  const db = initAdminAuto().firestore();
+  const tag = TAG(DPL_RUN);
+  const del = (k) => db.collection('deliverables').doc(DPL.D[k]);
+  const product = (id) => db.collection('products').doc(id);
+  const pp = (docid, productref, status, sequenceorder) => db.collection('participantsproduct').doc(docid)
+    .set({ docid, profileid: DPL.PF, productref, status, statusdate: {}, sequenceorder, ...tag });
+  await pp(DPL.ACTIVE, product(ID.P1), 'ongoing', 0);
+  await pp(DPL.CANCELLED, product(ID.P2), 'cancelled', 1);
+  const deliverable = (k, participantproductid, status) => del(k).set({ docid: DPL.D[k], profileid: DPL.PF, participantproductid,
+    type: 'form', status, deliveryref: db.collection('delivery forms').doc(ID.DF1), fileref: [], ...tag });
+  await deliverable('DONE', DPL.ACTIVE, 'completed');
+  await deliverable('NEXT', DPL.ACTIVE, null);
+  await deliverable('REMOVE', DPL.ACTIVE, null);
+  await deliverable('KEPT', DPL.CANCELLED, null);
+  await Promise.all([del('GONE1').delete(), del('GONE2').delete()]);
+  const entry = (k, status) => ({ type: 'form', status, sequenceref: del(k), label: k, description: null });
+  await db.collection('participantdeliverysequence').doc(DPL.PF).set({ docid: DPL.PF, profileid: DPL.PF, products: [
+    { participantproductid: DPL.ACTIVE, productref: product(ID.P1), delivery: [entry('DONE', 'completed'), entry('NEXT', null), entry('REMOVE', null)] },
+    { participantproductid: DPL.CANCELLED, productref: product(ID.P2), delivery: [entry('GONE1', 'ready'), entry('KEPT', null), entry('GONE2', null)] },
+  ], ...tag });
+}
+
 async function teardownJourney() {
   const admin = initAdminAuto();
   const db = admin.firestore();
@@ -1064,6 +1100,7 @@ async function teardownJourney() {
     + await seed.teardownCollections(db, DDC_SEEDED, DDC_RUN)
     + await seed.teardownCollections(db, EVP_SEEDED, EVP_RUN)
     + await seed.teardownCollections(db, LIVE_SEEDED, LIVE_RUN)
+    + await seed.teardownCollections(db, DPL_SEEDED, DPL_RUN)
     + await seed.teardownCollections(db, ['journey'], JNL_RUN);
 
   // APP-written docs (no testrunid) — delete by their natural key (profileid). Covers JP-06's new
@@ -1096,7 +1133,7 @@ async function teardownJourney() {
   return n + appDeleted;
 }
 
-module.exports = { TESTRUNID, ID, PF, EMAIL, PID, PID_ONB: PF.p1, ROUTES, SEEDED, FTO_RUN, FTO, DDC_RUN, DDC, EVP_RUN, EVP, LIVE_RUN, seedJourney, teardownJourney };
+module.exports = { TESTRUNID, ID, PF, EMAIL, PID, PID_ONB: PF.p1, ROUTES, SEEDED, FTO_RUN, FTO, DDC_RUN, DDC, EVP_RUN, EVP, LIVE_RUN, DPL, resetDeliveryPlan, seedJourney, teardownJourney };
 
 if (require.main === module) {
   const mode = process.argv[2];
