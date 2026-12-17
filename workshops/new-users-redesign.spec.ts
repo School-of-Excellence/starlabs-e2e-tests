@@ -924,12 +924,14 @@ test.describe('Workshops — new users redesign: panels, readout, selection, fil
       await page.getByTestId('new-clear-selection-26').click();
       await expect(page.getByTestId('new-readout-hint')).toBeVisible();
 
-      await expect(page.getByTestId('new-columns-count')).toHaveText(/^5 of \d+$/);
-      await page.getByTestId('new-columns-btn').click();
       // M = what the chooser offers: 7, or 8 on branches with From affiliate (new-users-affiliate-column.spec.ts).
-      const offered = await page.getByTestId('new-columns-panel').locator('button[aria-pressed]').count();
-      expect([7, 8], 'NUR-13: the chooser offers 7 or 8 columns').toContain(offered);
-      await expect(page.getByTestId('new-columns-count')).toHaveText(`5 of ${offered}`);
+      const columnsCount = page.getByTestId('new-columns-count');
+      await expect(columnsCount).toHaveText(/^5 of [78]$/);
+      const offered = Number((await columnsCount.innerText()).split(' of ')[1]);
+      await page.getByTestId('new-columns-btn').click();
+      // toHaveCount waits for the panel to open; a plain count() here read 0 on a slower machine.
+      await expect(page.getByTestId('new-columns-panel').locator('button[aria-pressed]'),
+        'NUR-13: M is the number of columns the chooser offers').toHaveCount(offered);
       await expect(page.getByTestId('new-columns-note')).toContainText('Saved in this browser');
       await page.getByTestId('new-column-referredby').click();
       await expect(page.getByTestId('new-columns-count')).toHaveText(`6 of ${offered}`);
