@@ -70,7 +70,49 @@ on:
         required: false
 
 jobs:
+  # ── PARTS (2026-12-17) ────────────────────────────────────────────────────────────────────────
+  # A slow suite (ci/suite-parts.json: workshops, 5) runs as several `web-e2e` jobs at the same time, each with its own
+  # emulator, app and share of the spec files. Safe because run-isolated.sh reseeds before every file. Callers see no
+  # difference: this workflow succeeds only when every part does. Every other suite, and any run with `only`, is one job
+  # as before. If the plan cannot be made, the suite runs in one piece rather than not at all.
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - name: Clone the E2E engine repo (starlabs-e2e-tests)
+        uses: actions/checkout@v4
+        continue-on-error: true   # no clone = no plan = one piece (below)
+        timeout-minutes: 2
+        with:
+          repository: School-of-Excellence/starlabs-e2e-tests
+          ref: ${{ inputs.e2e_ref }}
+          token: ${{ secrets.REPO_PAT }}
+
+      - name: Share the spec files over the parts
+        id: plan
+        env:
+          SUITE: ${{ inputs.suite }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          PARTS=""
+          if [ -f scripts/ci/plan-parts.cjs ]; then
+            PARTS="$(node scripts/ci/plan-parts.cjs --suite "$SUITE" --only "$ONLY")" || PARTS=""
+          fi
+          if [ -z "$PARTS" ]; then
+            echo "::warning::could not plan the parts of $SUITE — running it in one piece"
+            PARTS="$(jq -nc --arg only "$ONLY" '[{part: "", only: $only}]')"
+          fi
+          echo "parts=$PARTS" >> "$GITHUB_OUTPUT"
+
   web-e2e:
+    needs: plan
+    name: web-e2e${{ matrix.part && format(' {0}', matrix.part) || '' }}
+    strategy:
+      fail-fast: false   # every part reports; one failure must not cancel the others
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.parts) }}
     # Pinned (2026-10-24): ubuntu-latest moved to Ubuntu 26.04, which Playwright 1.60 has no Chromium build for
     # ("Playwright does not support chromium on ubuntu26.04-x64" — every suite failed at install). 24.04 is the
     # image the suites last passed on. Unpin when @playwright/test is upgraded to a version that supports 26.04.
@@ -80,7 +122,7 @@ jobs:
       FIREBASE_PROJECT: ${{ inputs.firebase_project }}
       CF_BRANCH: ${{ inputs.cf_branch }}
       CF_REPO: ${{ inputs.cf_repo }}
-      ONLY: ${{ inputs.only }}
+      ONLY: ${{ matrix.only }}                  # this part's spec files; '' = the whole suite
       CONFIG: ${{ inputs.config }}              # ── CHANGE 3 (ADDED) ── empty (queue) => run-isolated.sh keeps its evidence-aware default; journey passes a config to override
       SUITE_DIR: ${{ inputs.suite }}            # ── CHANGE 3 (ADDED) ── 'queue' (default) => find queue/ (unchanged); 'journey' => find journey/
       EVIDENCE: ${{ inputs.evidence }}
@@ -229,7 +271,14 @@ jobs:
       - name: Skip specs whose hooks have not landed on this branch
         id: landed
         if: inputs.suite != 'unit'
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ needs.plan.outputs.parts }}
         run: |
+          # A re-run part keeps the old plan but has a fresh hub clone: also run spec files that are in no part.
+          if [ -n "$PART" ]; then
+            ONLY="$(node e2e/scripts/ci/plan-parts.cjs --suite "$SUITE_DIR" --only "$ONLY" --planned "$PARTS")"
+          fi
           SPECS="${ONLY:-$(cd e2e && find "${SUITE_DIR:-queue}" -name '*.spec.ts' | sort | tr '\n' ' ')}"
           KEPT="$(node e2e/scripts/readiness/landed-specs.cjs --hub e2e --app "$GITHUB_WORKSPACE" --specs "$SPECS")"
           if [ -z "$KEPT" ]; then
@@ -276,7 +325,7 @@ jobs:
         if: always() && inputs.suite != 'unit'
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report${{ matrix.part && format('-{0}', matrix.part) || '' }}
           path: e2e/playwright-report
           retention-days: 14
 
@@ -308,7 +357,7 @@ jobs:
           SHA="${{ github.event.pull_request.head.sha || github.sha }}" \
           ACTOR="${{ github.actor }}" \
           SOURCE=ci \
-          SUITE="${{ inputs.suite }}" \
+          SUITE="${{ inputs.suite }}${{ matrix.part && format(' {0}', matrix.part) || '' }}" \
           STAGE="${STAGE:-gate}" \
           CF_REPO="${CF_REPO:-starlabs-cloud-function}" \
           CF_BRANCH="${CF_BRANCH:-development}" \
