@@ -25,5 +25,12 @@ Operator ask: the workshops suite takes longer and longer in CI while the others
   part is worse: renaming one file moves 42 of the 56 to another part.
 - In the run history each part is its own entry ("workshops 1-of-5"), with its own report.
 
+**First real run** (50013434232, `nanda-development`, the commit that took 59 minutes the day before): green in 15 min 39 s, parts
+9.5 to 15.1 minutes, each of the 56 files run once. Two tests passed only on Playwright's automatic retry (ZAT-01, WNU-01).
+Earlier one-machine runs had 0 or 1 of those, never these two: watch them.
+
+**Not touched, found in the review:** `run-isolated.sh` decides a file by the text "N failed" and ignores Playwright's exit code, so
+a spec file that cannot load, or a seed that throws, counts as clean.
+
 **Next candidate:** `atc`, 31 minutes. Adding it to `ci/suite-parts.json` with 2 parts is enough, but a full run is then at the
 20-job limit.
