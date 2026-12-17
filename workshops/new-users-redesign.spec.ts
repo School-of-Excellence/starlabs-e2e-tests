@@ -909,7 +909,7 @@ test.describe('Workshops — new users redesign: panels, readout, selection, fil
   // ===========================================================================================
   // NUR-13 — the header figure, the readout hint, the Columns count and note, and the Subscriber chip.
   // ===========================================================================================
-  test('NUR-13 header figure, readout hint, Columns "N of 7", and the Subscriber chip under Referred by', async ({ page }) => {
+  test('NUR-13 header figure, readout hint, Columns "N of M", and the Subscriber chip under Referred by', async ({ page }) => {
     await seedSubscriberNewUser();
     try {
       const total = (await newUserRows()).length;
@@ -924,11 +924,15 @@ test.describe('Workshops — new users redesign: panels, readout, selection, fil
       await page.getByTestId('new-clear-selection-26').click();
       await expect(page.getByTestId('new-readout-hint')).toBeVisible();
 
-      await expect(page.getByTestId('new-columns-count')).toHaveText('5 of 7');
+      await expect(page.getByTestId('new-columns-count')).toHaveText(/^5 of \d+$/);
       await page.getByTestId('new-columns-btn').click();
+      // M = what the chooser offers: 7, or 8 on branches with From affiliate (new-users-affiliate-column.spec.ts).
+      const offered = await page.getByTestId('new-columns-panel').locator('button[aria-pressed]').count();
+      expect([7, 8], 'NUR-13: the chooser offers 7 or 8 columns').toContain(offered);
+      await expect(page.getByTestId('new-columns-count')).toHaveText(`5 of ${offered}`);
       await expect(page.getByTestId('new-columns-note')).toContainText('Saved in this browser');
       await page.getByTestId('new-column-referredby').click();
-      await expect(page.getByTestId('new-columns-count')).toHaveText('6 of 7');
+      await expect(page.getByTestId('new-columns-count')).toHaveText(`6 of ${offered}`);
       await page.keyboard.press('Escape');
 
       const sub = rowFor(page, wsSubscriber.name);

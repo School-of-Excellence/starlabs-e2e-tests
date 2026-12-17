@@ -2372,6 +2372,50 @@ export async function clearReferredNewUsers(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// New Users screen, From affiliate column (2026-12-17): three sign-ups through an affiliate's link, one for each thing
+// the cell can show. OWNER is a participant without profile_data, so no Cloud Function renames them (see wsMetaNames).
+// The code always has its own shape, so a cell showing the wrong piece can't pass.
+// ---------------------------------------------------------------------------------------------------
+export const wsAffiliate = {
+  OWNER: { id: `${RUN}_aff_owner`, name: `Anu Affiliate ${RUN}`, email: `${RUN}_aff_owner@example.com` },
+  UNKNOWN: { id: `${RUN}_aff_nobody`, email: `${RUN}_aff_nobody@example.com` },
+  byName: { id: `${RUN}_nu_aff_name`, name: `Signup One ${RUN}`, code: 'ZZ-OWNERX-QMS' },
+  byEmail: { id: `${RUN}_nu_aff_email`, name: `Signup Two ${RUN}`, code: 'ZZ-NOBODY-SFG' },
+  byCode: { id: `${RUN}_nu_aff_code`, name: `Signup Three ${RUN}`, code: 'ZZ-OLDONE' },
+};
+
+export async function seedAffiliateNewUsers(): Promise<void> {
+  const admin = seed.initAdmin();
+  const db = admin.firestore();
+  const now = admin.firestore.Timestamp.now();
+  const tag = { testrunid: RUN, _testdata: true };
+  const A = wsAffiliate;
+  // The app's own shape: the web writes code/how/from/entryurl, the Cloud Function adds email and profileid later.
+  const put = (p: { id: string; name: string; code: string }, owner: { profileid?: string; email?: string }) =>
+    db.collection('new_user_data').doc(p.id).set({
+      docid: p.id, name: p.name, email: `${p.id}@example.com`, phonenumber: '9999900011', countryCode: '+91',
+      enable: true, created: now, tags: [], affiliatecode: p.code,
+      affiliate: { code: p.code, how: 'link', from: 'affiliatecode', entryurl: '', workshopid: '', ...owner }, ...tag,
+    });
+  await db.collection('participant metadata').doc(A.OWNER.id).set({
+    docid: A.OWNER.id, profileid: A.OWNER.id, name: A.OWNER.name, email: A.OWNER.email, ...tag });
+  await Promise.all([
+    put(A.byName, { profileid: A.OWNER.id, email: A.OWNER.email }),
+    put(A.byEmail, { profileid: A.UNKNOWN.id, email: A.UNKNOWN.email }),
+    put(A.byCode, {}),
+  ]);
+}
+
+export async function clearAffiliateNewUsers(): Promise<void> {
+  const db = seed.initAdmin().firestore();
+  const A = wsAffiliate;
+  await Promise.all([
+    db.collection('participant metadata').doc(A.OWNER.id).delete().catch(() => undefined),
+    ...[A.byName, A.byEmail, A.byCode].map(p => db.collection('new_user_data').doc(p.id).delete().catch(() => undefined)),
+  ]);
+}
+
+// ---------------------------------------------------------------------------------------------------
 // New Users screen (2026-11-12): a tag of this run's own to rename in the Tags dialog, plus one user who
 // carries it and three more tags (so the row shows 3 pills + "+1"). Never the shared seeded segment:
 // campaign-dashboard and workshop-dashboard specs assert that one's name.
