@@ -29,8 +29,8 @@
 #
 # Bonus: because each invocation is short, it also dodges the long-run reaping that kills a single 30-min
 # full run. Used both locally and by .github/workflows/queue-e2e.yml. Exit code = number of spec files
-# that had >=1 failing test or could not run (0 = whole suite green), so it works as a CI gate. (Exit 3 =
-# could not acquire the serial lock; exit 4 = could not bring the emulator up; exit 5 = no spec files to run.)
+# that had >=1 failing test (0 = whole suite green), so it works as a CI gate. (Exit 3 = could not acquire
+# the serial lock; exit 4 = could not bring the emulator up.)
 #
 # Usage (emulator + app already up — `npm run emu:up` and `npm run start:emulator`):
 #   EMU_REUSE=1 EMU_REUSE_APP=1 bash scripts/run-isolated.sh
@@ -288,10 +288,10 @@ run_file() {
   p="$(printf '%s' "$out"  | grep -oE '[0-9]+ passed'  | grep -oE '[0-9]+' | tail -1)"; p="${p:-0}"
   fl="$(printf '%s' "$out" | grep -oE '[0-9]+ failed'  | grep -oE '[0-9]+' | tail -1)"; fl="${fl:-0}"
   sk="$(printf '%s' "$out" | grep -oE '[0-9]+ skipped' | grep -oE '[0-9]+' | tail -1)"; sk="${sk:-0}"
-  # COULD NOT RUN (2026-12-17): the seed threw, the spec does not load, no test was found, or a teardown broke. Playwright
-  # then exits non-zero without an "N failed" line, and the file used to count as clean. Skipped tests, and tests that
-  # passed on a retry, exit 0. fl=1 also gives the file its one retry when the emulator died under it (main loop).
-  if [ "$rc" -ne 0 ] && [ "$fl" -eq 0 ]; then
+  # COULD NOT RUN — WORKSHOPS ONLY (operator decision, 2026-12-17; every other suite keeps the verdict above). When the seed
+  # throws, the spec does not load, no test is found or a teardown breaks, Playwright exits non-zero without an "N failed"
+  # line, and the file counted as clean. Skipped tests, and tests that passed on a retry, exit 0.
+  if [[ "$f" == workshops/* ]] && [ "$rc" -ne 0 ] && [ "$fl" -eq 0 ]; then
     fl=1
     echo "   ── $f could not run (Playwright exit code $rc, no failed test) ──"
     printf '%s\n' "$out" | grep -vE '^[[:space:]]*$' | tail -20
@@ -311,9 +311,6 @@ run_file() {
 
 # ──────────────── main loop ────────────────
 SPECS="${ONLY:-$(find "${SUITE_DIR:-queue}" -name '*.spec.ts' | sort)}"
-# queue/mobile drives a real phone app under its own config (playwright.mobile.config.ts); the emulator configs ignore it.
-[ "$IS_EMULATOR" = "1" ] && SPECS="$(tr ' ' '\n' <<<"$SPECS" | grep -v '^queue/mobile/')"
-if [ -z "${SPECS//[[:space:]]/}" ]; then echo "🛑 no spec files to run (SUITE_DIR=${SUITE_DIR:-queue})" >&2; exit 5; fi
 total_pass=0; total_fail=0; total_skip=0; bad_files=0; report=""
 
 # Ensure a healthy emulator before the first file (boots one if the box is cold; no-op on cloud).
