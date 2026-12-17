@@ -36,7 +36,8 @@ export const wsActors = {
  * profiledata_to_participantmetadata (starlabs-cloud-function/functions/components/participantmetadata.js)
  * fires on every profile_data write and merge-sets {name, email, countrycode, phonenumber} :=
  * profile_data.{name, email, countrycode, number}, and seedAuthChain sets profile_data.name = the actor's
- * EMAIL. That CF write is async and lands seconds AFTER seed-workshops.js wrote "WS Alpha <run>", so the
+ * EMAIL. That CF write is async and lands seconds AFTER seed-workshops.js (which wrote "WS Alpha <run>" until
+ * 2026-12-17; it now writes these same names, so the late CF write changes nothing a test can see). Before that the
  * dashboard and the Communication dialog render the EMAIL as the name (observed in CI 2026-09-15: the card
  * read "participant0+wshop@example.com"). These are the names a spec can rely on; call
  * alignWorkshopMetadataNames() first so the precondition holds in BOTH orders (same approach as evomap's
@@ -49,7 +50,7 @@ export const wsMetaNames = {
   p2: wsActors.participant2,
   // The staff actors have profile_data too, so the same CF rewrites THEIR metadata name to their email.
   // The Dashboard Access pickers list people from `participant metadata`, so these are the labels those
-  // pickers actually render — never the seed's "WS Admin <run>".
+  // pickers actually render.
   admin: wsActors.admin,
   mover: wsActors.mover,
   limited: wsActors.limited,
@@ -71,6 +72,23 @@ export async function alignWorkshopMetadataNames(): Promise<void> {
   for (const [pf, email] of pairs) {
     await db.collection('participant metadata').doc(pf).set({ name: email, email: email.toLowerCase() }, { merge: true });
   }
+}
+
+/**
+ * Waits until the name CF (see wsMetaNames) has handled every profile_data write made so far. The emulator runs the
+ * functions one at a time and in order, so the copy of a throwaway profile arrives after all the earlier ones.
+ */
+export async function nameFunctionCaughtUp(ms = 60_000): Promise<void> {
+  const db = seed.initAdmin().firestore();
+  const id = `${RUN}_caughtup_${Date.now()}`;
+  const profile = db.collection('profile_data').doc(id);
+  const copy = db.collection('participant metadata').doc(id);
+  await profile.set({ profileid: id, name: id, email: `${id}@example.com`, number: '9999900000', countrycode: '+91', testrunid: RUN });
+  for (const end = Date.now() + ms; !(await copy.get()).exists;) {
+    if (Date.now() > end) { console.warn(`Error: the profile_data → participant metadata function did not answer within ${ms / 1000}s`); break; }
+    await new Promise(r => setTimeout(r, 200));
+  }
+  await Promise.all([profile.delete(), copy.delete()]);
 }
 
 /** Seeded profileids (for asserting app-written refs / progress rows). */
@@ -959,10 +977,12 @@ export async function p0MetadataEmail(): Promise<string> {
  * metadata.name := profile_data.name, which seedAuthChain sets to the actor's EMAIL), and a passing
  * search would prove nothing — the name path would satisfy it.
  *
+ * The name CF must be done with the seed first, or it puts the email back over this name a few seconds later (ZAT-01).
  * Restore with alignWorkshopMetadataNames(), which puts the CF's terminal name back.
  */
 export const wsP0SearchName = `ZZ Searchable ${RUN}`;
 export async function stampP0DistinctName(): Promise<void> {
+  await nameFunctionCaughtUp();
   const admin = seed.initAdmin();
   await admin.firestore().collection('participant metadata').doc(wsProfileIds.p0)
     .set({ name: wsP0SearchName }, { merge: true });

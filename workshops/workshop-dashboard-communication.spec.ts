@@ -45,7 +45,7 @@ import { getDoc, queryWhere, pollUntil, db } from '../queue/support/firestore-ad
 
 const RUN = process.env.WSHOP_RUNID || 'wshop';
 // The metadata people are identified by the name the CF-owned field actually carries — their actor
-// EMAIL (see wsMetaNames in support/wshop.ts) — never by the seed's "WS Alpha <run>" label, which the
+// EMAIL (see wsMetaNames in support/wshop.ts) — never by the old seed's "WS Alpha <run>" label, which the
 // profiledata_to_participantmetadata trigger overwrites seconds after the seed. alignWorkshopMetadataNames()
 // in beforeEach makes that true in both orders. new_user_data people keep their seeded names.
 const ALPHA = wsMetaNames.p0;        // p0 — enrolled, metadata, journey JRN_BIG

@@ -423,18 +423,20 @@ async function seedWorkshops() {
   //    participant NAME via mapProfile[profileid].name (workshop-dashboard.html:779); a missing name
   //    map throws on row render and trips the console guard. name/email/phonenumber are the fields the
   //    dashboard + comms paths read.
-  const meta = (pf, name) => db.collection('participant metadata').doc(pf).set({
-    docid: pf, profileid: pf, name, email: `${name.replace(/\s+/g, '.').toLowerCase()}@example.com`,
+  //    The name is the actor's EMAIL: a Cloud Function copies name/email/phone here from profile_data some seconds later
+  //    (see wsMetaNames in support/wshop.ts). With any other name, a file's first test could see people renamed under it.
+  const meta = (who) => db.collection('participant metadata').doc(PF[who]).set({
+    docid: PF[who], profileid: PF[who], name: EMAIL[who], email: EMAIL[who].toLowerCase(),
     phonenumber: '9999900000', countrycode: '+91', customerstatus: 'active', ...tag,
   });
-  await meta(PF.p0, `WS Alpha ${TESTRUNID}`);
-  await meta(PF.p1, `WS Bravo ${TESTRUNID}`);
-  await meta(PF.p2, `WS Charlie ${TESTRUNID}`);
+  await meta('p0');
+  await meta('p1');
+  await meta('p2');
   // The Dashboard Access pickers offer people from `participant metadata` ONLY (never new_user_data),
   // so the staff actors need a row there to be pickable at all — and the access spec picks one by name.
-  await meta(PF.admin, `WS Admin ${TESTRUNID}`);
-  await meta(PF.mover, `WS Mover ${TESTRUNID}`);
-  await meta(PF.limited, `WS Limited ${TESTRUNID}`);
+  await meta('admin');
+  await meta('mover');
+  await meta('limited');
 
   // 4) WORKSHOP CONFIG DOCS. Every app doc stores its own id as `docid` (app-wide convention) — the
   //    workshops list toggles/duplicates key off workshop.docid (workshops.component.ts:198,241), NOT
