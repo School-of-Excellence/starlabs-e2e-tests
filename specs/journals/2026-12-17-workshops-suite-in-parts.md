@@ -30,7 +30,7 @@ Operator ask: the workshops suite takes longer and longer in CI while the others
 Earlier one-machine runs had 0 or 1 of those, never these two: watch them.
 
 **Not touched, found in the review:** `run-isolated.sh` decides a file by the text "N failed" and ignores Playwright's exit code, so
-a spec file that cannot load, or a seed that throws, counts as clean.
+a spec file that cannot load, or a seed that throws, counts as clean. (Fixed the same day: `2026-12-17-spec-file-that-cannot-run.md`.)
 
 **Next candidate:** `atc`, 31 minutes. Adding it to `ci/suite-parts.json` with 2 parts is enough, but a full run is then at the
 20-job limit.

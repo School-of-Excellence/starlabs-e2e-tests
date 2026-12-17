@@ -29,8 +29,8 @@
 #
 # Bonus: because each invocation is short, it also dodges the long-run reaping that kills a single 30-min
 # full run. Used both locally and by .github/workflows/queue-e2e.yml. Exit code = number of spec files
-# that had >=1 failing test (0 = whole suite green), so it works as a CI gate. (Exit 3 = could not acquire
-# the serial lock; exit 4 = could not bring the emulator up.)
+# that had >=1 failing test or could not run (0 = whole suite green), so it works as a CI gate. (Exit 3 =
+# could not acquire the serial lock; exit 4 = could not bring the emulator up; exit 5 = no spec files to run.)
 #
 # Usage (emulator + app already up — `npm run emu:up` and `npm run start:emulator`):
 #   EMU_REUSE=1 EMU_REUSE_APP=1 bash scripts/run-isolated.sh
@@ -273,21 +273,31 @@ fi
 
 # ──────────────── run one spec file (sets globals: p / fl / sk) ────────────────
 run_file() {
-  local f="$1" out base z
+  local f="$1" out rc base z
   if [ "$EVIDENCE" = "1" ]; then
     # blob = the evidence artifact (a screenshot + trace for every test); line = the tally we parse below.
     rm -rf blob-report
-    out="$(npx playwright test --config="$CONFIG" "$f" --reporter=blob,line 2>&1)"
+    out="$(npx playwright test --config="$CONFIG" "$f" --reporter=blob,line 2>&1)"; rc=$?
     base="$(echo "$f" | tr '/' '_')"
     if [ -f blob-report/report.zip ]; then mv blob-report/report.zip "$BLOBS_DIR/$base.zip"
     else z="$(ls blob-report/*.zip 2>/dev/null | head -1)"; [ -n "$z" ] && mv "$z" "$BLOBS_DIR/$base.zip"; fi
   else
-    out="$(npx playwright test --config="$CONFIG" "$f" --reporter=line 2>&1)"
+    out="$(npx playwright test --config="$CONFIG" "$f" --reporter=line 2>&1)"; rc=$?
   fi
   echo "$out" | grep -E "[0-9]+ (passed|failed|skipped)|Error:" | tail -4
   p="$(printf '%s' "$out"  | grep -oE '[0-9]+ passed'  | grep -oE '[0-9]+' | tail -1)"; p="${p:-0}"
   fl="$(printf '%s' "$out" | grep -oE '[0-9]+ failed'  | grep -oE '[0-9]+' | tail -1)"; fl="${fl:-0}"
   sk="$(printf '%s' "$out" | grep -oE '[0-9]+ skipped' | grep -oE '[0-9]+' | tail -1)"; sk="${sk:-0}"
+  # COULD NOT RUN (2026-12-17): the seed threw, the spec does not load, no test was found, or a teardown broke. Playwright
+  # then exits non-zero without an "N failed" line, and the file used to count as clean. Skipped tests, and tests that
+  # passed on a retry, exit 0. fl=1 also gives the file its one retry when the emulator died under it (main loop).
+  if [ "$rc" -ne 0 ] && [ "$fl" -eq 0 ]; then
+    fl=1
+    echo "   ── $f could not run (Playwright exit code $rc, no failed test) ──"
+    printf '%s\n' "$out" | grep -vE '^[[:space:]]*$' | tail -20
+    [ -n "${GITHUB_ACTIONS:-}" ] && echo "::error::$f could not run — see the gate step's log"
+    return
+  fi
   # On a failing file, surface WHICH test(s) failed. The line/list reporter prints each failure as a
   # breadcrumb header ("  N) [proj] › path.spec.ts:LINE › describe › title") followed by its Error/expect
   # lines; the summary grep above keeps only counts + "Error:", so the failing test NAME was invisible in
@@ -301,6 +311,9 @@ run_file() {
 
 # ──────────────── main loop ────────────────
 SPECS="${ONLY:-$(find "${SUITE_DIR:-queue}" -name '*.spec.ts' | sort)}"
+# queue/mobile drives a real phone app under its own config (playwright.mobile.config.ts); the emulator configs ignore it.
+[ "$IS_EMULATOR" = "1" ] && SPECS="$(tr ' ' '\n' <<<"$SPECS" | grep -v '^queue/mobile/')"
+if [ -z "${SPECS//[[:space:]]/}" ]; then echo "🛑 no spec files to run (SUITE_DIR=${SUITE_DIR:-queue})" >&2; exit 5; fi
 total_pass=0; total_fail=0; total_skip=0; bad_files=0; report=""
 
 # Ensure a healthy emulator before the first file (boots one if the box is cold; no-op on cloud).
