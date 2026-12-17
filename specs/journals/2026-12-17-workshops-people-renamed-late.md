@@ -10,7 +10,7 @@ a special one, then looked for a name that was gone. Why it showed only in parts
 different.
 
 **Fix**
-- `seed-workshops.js` writes the final names (the emails) itself. The late copy then changes nothing: no rename in 8 local seeds.
+- `seed-workshops.js` writes the final names (the emails) itself. The late copy then changes nothing: no rename in 12 local seeds.
 - `stampP0DistinctName()` (ZAT-01, the dashboard's email search) first waits until the function is done with the seed. Functions run
   one at a time and in order in the emulator, so it sends a throwaway profile through and waits for its copy.
 
@@ -21,3 +21,7 @@ different.
 
 **Local runs:** firebase-tools 14.4.0 cannot load the functions (it calls the removed `functions.config()`), so no function runs and
 this race is invisible. Use 15.36.0, the version CI pins.
+
+**Confirmed in CI** (run 50038085191): WNU-01, WNE-10 and ZAT-01 passed first time, 398 passed, 0 failed, 14 min 50 s. The wait in
+ZAT's file does not show in its time (45 s, before 66 s with the retry). One retry left in that run: `form-template-workshop`, "no
+fatal console errors". It does not read people's names; first time seen.
