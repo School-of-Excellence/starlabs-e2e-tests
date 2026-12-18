@@ -481,8 +481,13 @@ test.describe('Workshops — new users redesign: panels, readout, selection, fil
     }
     await expect(page.getByTestId('new-export-reason'), 'NUR-06: no columns, no file').toHaveText('Choose at least one column');
     await expect(page.getByTestId('new-export-excel-30')).toBeDisabled();
+    // Select all ticks every chip offered: 8, or 9 on branches with From affiliate (new-users-affiliate-export.spec.ts).
     await page.getByTestId('new-select-all-export-columns-29').click();
-    await expect(page.getByTestId('new-export-summary')).toHaveText('Excel file · 8 columns · 2 rows');
+    const summary = page.getByTestId('new-export-summary');
+    await expect(summary).toHaveText(/^Excel file · [89] columns · 2 rows$/);
+    const all = Number((await summary.innerText()).split(' · ')[1].split(' ')[0]);
+    await expect(exportPanel.locator('button[aria-pressed="true"]'), 'NUR-06: Select all ticks every chip').toHaveCount(all);
+    await expect(exportPanel.locator('button[aria-pressed="false"]')).toHaveCount(0);
     await expect(page.getByTestId('new-export-excel-30')).toBeEnabled();
     const download = page.waitForEvent('download');
     await page.getByTestId('new-export-excel-30').click();

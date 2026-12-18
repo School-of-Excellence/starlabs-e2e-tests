@@ -13,3 +13,13 @@ App side: starlabs-angular `specs/journals/2026-12-17-new-users-from-affiliate-c
   draws after the click (`eventCoalescing`), about 43 ms later here, so it passed locally and not there. Now M is read from the button
   and `toHaveCount` waits. Reproduced locally by delaying the draw 250 ms: old 3/3 failed with CI's message, new 3/3 passed. Slowing
   the CPU does NOT reproduce it. **Never use a plain `count()` straight after an action.**
+
+## 2026-12-18 — From affiliate in the Excel export
+- New file `workshops/new-users-affiliate-export.spec.ts` (NAX-01/02), gated by the new hook `new-export-col-affiliate`, so it
+  is skipped on app branches without the export change. NAX-01 downloads twice: left off, the header is the old 8 columns
+  (negative control); ticked, "From affiliate" sits right before "Status" with `name (code)`, `email (code)`, the code alone,
+  and empty for NU Alpha. The table column stays off the whole time, so the names must come from the export itself.
+- **NUR-06** "Select all" read "8 columns". It now accepts 8 or 9 and checks every chip is ticked (with `toHaveCount`, which
+  waits), so it passes with and without the change.
+- **Run:** NAX 2/2, and the screen's other 61 cases (6 files) on the local emulator.
+
