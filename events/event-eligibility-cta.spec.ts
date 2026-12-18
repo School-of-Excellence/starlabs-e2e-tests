@@ -171,12 +171,16 @@ test.describe('Events — event editor eligibility + Configure CTA (live-maratho
       expect((await getDoc('classify', 'eventstatusmessage'))?.requested?.message, 'ECTA-02: nothing written on a refused Submit').toBe(C.requested);
 
       const next = `${C.requested} — edited`;
+      const hero = `Hero msg ${RUN}`;
       await page.getByTestId('ecta-requested').fill(next);
+      // The hero event message is required since the Surya pull of 2026-12-18; the seed has none, so it is typed here.
+      await page.getByTestId('ecta-heroeventmessage').fill(hero);
       await page.getByTestId('ecta-submit').click();
       await expect.poll(() => alerts.at(-1), 'ECTA-02: the app reports success').toBe('Successfully updated event configuations');
       const msg = await getDoc('classify', 'eventstatusmessage');
       const cta = await getDoc('classify', 'eventcta');
       expect(msg?.requested?.message, 'ECTA-02: the edited message was written').toBe(next);
+      expect(msg?.heroeventmessage?.message, 'ECTA-02: the hero event message was written').toBe(hero);
       expect(msg?.confirmationmessage?.message, 'ECTA-02: the untouched message survived the whole-doc write').toBe(C.confirmed);
       expect(cta?.confirmparticipation?.button, 'ECTA-02: the CTA doc was rewritten with the form values').toBe(C.confirmButton);
       await expect(page.getByTestId('ecta-submit'), 'ECTA-02: a successful Submit closes the dialog').toHaveCount(0);
@@ -192,8 +196,3 @@ test.describe('Events — event editor eligibility + Configure CTA (live-maratho
   });
 });
 
-// Surya pull 2026-12-18: the hero event message. Registered, not driven (ECTA-01 asserts the fields it seeds).
-test.fixme('ECTA-ADDR1 hero event message field addressable (deferred behavioral)', async ({ page }) => {
-  await page.goto('/create_event', { waitUntil: 'domcontentloaded' });
-  expect(page.getByTestId('ecta-heroeventmessage')).toBeTruthy();
-});
