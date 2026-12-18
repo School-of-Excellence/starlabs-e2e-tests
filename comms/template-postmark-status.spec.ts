@@ -17,7 +17,7 @@
 // covered by its local fake-Postmark check (cloud-function repo, 2026-12-18 journal).
 //
 // World (seed-comms.js pmTemplateDocs, reset before each case): Stuck (approved, no Postmark id), Refused (old
-// reason saved), Bad Html (Google Fonts link + an open "{{name,"), Deleted Stuck (negative control), plus the
+// reason saved), Bad Html (Google Fonts link + an open "{{name,"), Removed Template (deleted stuck, negative control), plus the
 // existing Approved Email (has a Postmark id → In Postmark) and Pending Email (waiting).
 import { test, expect, Page, Locator } from '@playwright/test';
 import {
@@ -50,10 +50,17 @@ async function openList(page: Page): Promise<void> {
 /** A Firestore Timestamp read through the admin helper (typed unknown) → ms; 0 when absent. */
 const ms = (v: unknown): number => (v as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
 
-const snack = (page: Page) => page.locator('mat-snack-bar-container, .mat-mdc-snack-bar-container');
+// Filtered by its text: the 'Sending…' message is still leaving (exit animation) when the answer opens, so an
+// unfiltered locator can briefly match two containers and fail strict mode without retrying.
+const snack = (page: Page, text: string) => page.locator('mat-snack-bar-container').filter({ hasText: text });
+
+/** Wait until the name and alias uniqueness checks (async validators) are done, so Save's state is final. */
+async function formSettled(page: Page): Promise<void> {
+  await expect(page.getByTestId('cet-templatename'), 'the name check must finish').not.toHaveClass(/ng-pending/, { timeout: 15_000 });
+  await expect(page.getByTestId('cet-templatealias'), 'the alias check must finish').not.toHaveClass(/ng-pending/, { timeout: 15_000 });
+}
 
 test.describe('Comms — email templates show whether Postmark has them (PMS)', () => {
-  test.describe.configure({ mode: 'serial' });
   let guard: ConsoleGuard;
   test.beforeEach(async ({ page }) => {
     await resetPostmarkTemplates();
@@ -95,6 +102,7 @@ test.describe('Comms — email templates show whether Postmark has them (PMS)', 
     // Edit to fix opens that template in the editor.
     await refused.getByTestId('cet-edittofix').click();
     await expect(page.getByTestId('cet-onsubmit'), 'PMS-01: Edit to fix opens the edit view').toContainText('Update Template');
+    await expect(page.getByTestId('cet-templatename'), 'PMS-01: …with that template loaded').toHaveValue(pmTemplateNames.refused);
   });
 
   // ===========================================================================================
@@ -103,8 +111,9 @@ test.describe('Comms — email templates show whether Postmark has them (PMS)', 
   test('PMS-02 the strip lists only templates Postmark does not have (deleted and live left out)', async ({ page }) => {
     await openList(page);
 
-    await expect(page.getByTestId('cet-postmark-strip'), 'PMS-02: the strip shows when something is stuck')
-      .toContainText('not in Postmark');
+    // Stuck + Refused = 2; Removed Template (deleted, also stuck) must not be counted.
+    await expect(page.getByTestId('cet-postmark-strip'), 'PMS-02: the strip counts the 2 stuck/refused, not the deleted one')
+      .toContainText(/(^|\s)2 templates are not in Postmark\./);
     await page.getByTestId('cet-postmark-strip-show').click();
 
     await expect(row(page, pmTemplateNames.stuck), 'PMS-02: the stuck template is listed').toBeVisible();
@@ -131,13 +140,13 @@ test.describe('Comms — email templates show whether Postmark has them (PMS)', 
 
     await stuck.getByTestId('cet-sendagain').click();
 
-    // [APP WRITE] the approval the real cloud function acts on: approved, status created, a NEW approval time.
+    // [APP WRITE] the approval the real cloud function acts on: approved by this admin, at a NEW approval time (the
+    // seed has neither; its status is already 'created', as on the 77 real ones, so status proves nothing here).
     const after = await pollUntil(
       () => getDoc('email templates', commsIds.EMAIL_PM_STUCK),
       (d) => !!d && d.templatevalidated === true && ms(d.approvedDate) > approvedBefore,
       { label: 'PMS-03: Send again writes a fresh approval', timeoutMs: 20_000, intervalMs: 500 },
     );
-    expect(after!.templatestatus, 'PMS-03: status is created (the function only acts on that)').toBe('created');
     expect(after!.approvedby, 'PMS-03: approved by the signed-in admin').toBe(commsUids.admin);
     await expect(stuck.getByTestId('cet-postmark-state'), 'PMS-03: the screen waits instead of claiming success')
       .toHaveText(/Sending to Postmark/);
@@ -149,7 +158,7 @@ test.describe('Comms — email templates show whether Postmark has them (PMS)', 
       postmarktemplateid: '90777', active: true, postmarkstatus: 'approved', postmarksyncedat: FieldValue.serverTimestamp(),
     });
 
-    await expect(snack(page), 'PMS-03: the screen reports Postmark\'s yes').toContainText('is in Postmark', { timeout: 20_000 });
+    await expect(snack(page, 'is in Postmark'), 'PMS-03: the screen reports Postmark\'s yes').toBeVisible({ timeout: 20_000 });
     await expect(stuck.getByTestId('cet-postmark-state'), 'PMS-03: the row now reads In Postmark').toHaveText(/In Postmark/);
   });
 
@@ -183,8 +192,8 @@ test.describe('Comms — email templates show whether Postmark has them (PMS)', 
       postmarkerror: 'Invalid server name: POSTMARK_STARLABS_V9', postmarkerrorat: FieldValue.serverTimestamp(),
     });
 
-    await expect(snack(page), 'PMS-04: the screen reports the refusal in plain words')
-      .toContainText("server isn't connected", { timeout: 20_000 });
+    await expect(snack(page, "server isn't connected"), 'PMS-04: the screen reports the refusal in plain words')
+      .toBeVisible({ timeout: 20_000 });
     await expect(refused.getByTestId('cet-postmark-state')).toHaveText(/Postmark refused it/);
     await expect(refused.getByTestId('cet-postmark-error')).toContainText("server isn't connected");
   });
@@ -195,23 +204,30 @@ test.describe('Comms — email templates show whether Postmark has them (PMS)', 
   test('PMS-05 Save is blocked on HTML Postmark always refuses, and only then', async ({ page }) => {
     await openList(page);
 
-    // NEGATIVE CONTROL first: clean HTML raises no check.
-    await row(page, PENDING).getByTestId('cet-edittemplate').click();
-    await expect(page.getByTestId('cet-onsubmit')).toContainText('Update Template');
+    // NEGATIVE CONTROL first: a template with clean HTML and a valid name/alias — no check, Save enabled. (Not
+    // Pending Email: its alias has spaces, so its Save is disabled for another reason.)
+    await row(page, pmTemplateNames.stuck).getByTestId('cet-edittemplate').click();
+    await expect(page.getByTestId('cet-templatename')).toHaveValue(pmTemplateNames.stuck);
+    await formSettled(page);
     await page.waitForTimeout(800); // the check runs 300 ms after the content settles
     await expect(page.getByTestId('cet-html-check'), 'PMS-05: clean HTML is not flagged').toHaveCount(0);
     await expect(page.getByTestId('cet-html-check-note')).toHaveCount(0);
+    await expect(page.getByTestId('cet-onsubmit'), 'PMS-05: clean HTML can be saved').toBeEnabled({ timeout: 15_000 });
 
     await page.getByTestId('cet-switchtolistview').first().click();
     await expect(row(page, pmTemplateNames.badHtml)).toBeVisible({ timeout: 30_000 });
     await row(page, pmTemplateNames.badHtml).getByTestId('cet-edittemplate').click();
+    await expect(page.getByTestId('cet-templatename')).toHaveValue(pmTemplateNames.badHtml);
+    await formSettled(page); // so a disabled Save below can only be the HTML check
 
     const check = page.getByTestId('cet-html-check');
     await expect(check, 'PMS-05: the check lists what Postmark refuses').toBeVisible({ timeout: 10_000 });
     await expect(check).toContainText('2 things to fix');
-    await expect(check, 'PMS-05: the Google Fonts stylesheet, by line').toContainText(/Line \d+/);
-    await expect(check).toContainText('fonts.googleapis.com');
-    await expect(check, 'PMS-05: the open placeholder').toContainText('{{name,');
+    // Seeded body: the <link> is on line 3, "<p>Dear {{name," on line 6.
+    await expect(check.locator('li').filter({ hasText: 'fonts.googleapis.com' }), 'PMS-05: the Google Fonts stylesheet, by line')
+      .toContainText('Line 3:');
+    await expect(check.locator('li').filter({ hasText: '{{name,' }), 'PMS-05: the open placeholder, by line')
+      .toContainText('Line 6:');
     await expect(check, 'PMS-05: a closed placeholder is not flagged').not.toContainText('login_link');
     await expect(page.getByTestId('cet-onsubmit'), 'PMS-05: Save is blocked').toBeDisabled();
     await expect(page.getByTestId('cet-html-check-note')).toBeVisible();

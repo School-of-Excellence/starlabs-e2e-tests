@@ -180,7 +180,7 @@ export const pmTemplateNames = {
   stuck: `Stuck Email ${RUN}`,
   refused: `Refused Email ${RUN}`,
   badHtml: `Bad Html Email ${RUN}`,
-  deleted: `Deleted Stuck Email ${RUN}`,
+  deleted: `Removed Template ${RUN}`,
 };
 
 /**

@@ -34,12 +34,14 @@ const TESTRUNID = process.env.COMM_RUNID || 'comm';
  *  - refused: approval undone, Postmark's reason saved      → "Postmark refused it" + the reason in plain words
  *  - badhtml: waiting, HTML Postmark always refuses          → the Save check (Google Fonts link + "{{name," open)
  *  - deleted: stuck but deleted                              → never counted (negative control)
+ *  No name contains another (row lookups match by text: "Deleted Stuck Email" once matched the Stuck row too).
  */
 function pmTemplateDocs(run, ago) {
   const base = (id, name) => ({
     docid: id, templatename: name, type: 'email', subject: 'Test Subject', htmlbody: '<p>Hello {{name}}</p>',
     textbody: 'Hello', templatealias: `${name.replace(/\s+/g, '-')}-alias`, category: 'Test', subcategory: 'Unit',
-    servername: 'POSTMARK_STARLABS_TEST', templatetype: 'Standard', date: ago(5), createddate: ago(5),
+    // Newest in the world (the list sorts by date, newest first, 10 a page), so all four are on page 1.
+    servername: 'POSTMARK_STARLABS_TEST', templatetype: 'Standard', date: ago(1), createddate: ago(1),
   });
   const stuck = { templatevalidated: true, templatestatus: 'created', postmarkstatus: 'pending', active: false, approvedDate: ago(30) };
   return {
@@ -54,7 +56,7 @@ function pmTemplateDocs(run, ago) {
       templatevalidated: false, templatestatus: 'created', postmarkstatus: 'pending', active: false,
       htmlbody: '<html>\n<head>\n<link href="https://fonts.googleapis.com/css2?family=Montserrat" rel="stylesheet">\n</head>\n<body>\n<p>Dear {{name,</p>\n<a href="{{login_link}}">Log in</a>\n</body>\n</html>',
     },
-    [`${run}_email_pm_deleted`]: { ...base(`${run}_email_pm_deleted`, `Deleted Stuck Email ${run}`), ...stuck, delete: true },
+    [`${run}_email_pm_deleted`]: { ...base(`${run}_email_pm_deleted`, `Removed Template ${run}`), ...stuck, delete: true },
   };
 }
 
