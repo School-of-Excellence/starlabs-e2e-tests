@@ -15,6 +15,12 @@
 //     and the Saved tab opens; the row's cancel turns the schedule off.
 //   · Saved list: search, filters (Scheduled / Missed / Sent / Saved / All), pages of 10, empty state, and per row
 //     Schedule (Compose with Later), Edit (Save changes), Send now (sends it from this screen), Delete.
+//   · Images (operator 2026-12-18 "fix both"): a chosen image that fails to upload stops Save / Schedule with a
+//     message — before, it was saved or scheduled without the image and nobody was told. Scheduling with an image
+//     stores its link. "Send now" on a saved notification (from the list, or after Edit) keeps its image: the dialog
+//     hands the screen the saved image as a file, the way the screens upload a newly chosen one — before, the link
+//     failed their upload and the image was dropped. An image that cannot be fetched stops the send with a message.
+//     Storage here is the emulator's (CI starts it); the seeded image links are answered by the test itself.
 import { test, expect, Page } from '@playwright/test';
 import { wsAddNames, installWshopStubs, loginAsWshopAdmin } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
@@ -29,7 +35,13 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 // Two groups, so the list counts (WND-04) never depend on the row actions (WND-05) or on what WND-02/03 write.
 const SEED_NAMES = ['list scheduled', 'list missed', 'list sent',
   ...Array.from({ length: 10 }, (_, i) => `list filler ${i + 1}`),
-  'act edit me', 'act delete me', 'act send me'];
+  'act edit me', 'act delete me', 'act send me',
+  'img send me', 'img edit me', 'img broken'];
+// Seeded image links, answered by serveSeedImages(): nothing leaves the machine.
+const IMG_URL = 'https://wnd-images.test/v0/b/test-bucket/o/Notification%20Images%2F2026-01-01T00%3A00%3A00.000Zdot.png?alt=media';
+const BROKEN_IMG_URL = 'https://wnd-images.test/v0/b/test-bucket/o/Notification%20Images%2Fgone.png?alt=media';
+/** A link the screen's upload produced (Storage emulator or real bucket), never the seeded one handed back. */
+const UPLOADED_IMAGE = /^https?:\/\/(?!wnd-images\.test)[^/]+\/v0\/b\/[^/]+\/o\/Notification%20Images%2F/;
 const seedId = (name: string) => `${RUN}_wnd_${name.replace(/\s+/g, '_')}`;
 
 async function seed(): Promise<void> {
@@ -40,6 +52,8 @@ async function seed(): Promise<void> {
       name === 'list scheduled' ? { schedule: true, sent: false, scheduledat: new Date(now + 24 * HOUR), profiles: [`${RUN}_nu_a`] }
       : name === 'list missed' ? { schedule: true, sent: false, scheduledat: new Date(now - 2 * HOUR), profiles: [`${RUN}_nu_a`] }
       : name === 'list sent' ? { schedule: false, sent: true, scheduledat: new Date(now - HOUR), sentat: new Date(now - HOUR) }
+      : name === 'img broken' ? { notificationimage: BROKEN_IMG_URL }
+      : name.startsWith('img ') ? { notificationimage: IMG_URL }
       : {};
     await col.doc(seedId(name)).set({
       title: `${TAG} ${name}`, subtitle: '', message: `Seeded row ${name}.`, landingpage: '', broadcastname: '',
@@ -78,19 +92,62 @@ async function openSaved(page: Page, search: string = TAG): Promise<void> {
   await page.getByTestId('ahn-table-filter').fill(search);
 }
 
+/** Answers the seeded image links (cross-origin, as Storage does): the good one with a PNG, the broken one 404. */
+async function serveSeedImages(page: Page): Promise<void> {
+  const cors = { 'access-control-allow-origin': '*' };
+  await page.route('https://wnd-images.test/**', route => route.request().url().includes('gone.png')
+    ? route.fulfill({ status: 404, headers: cors, body: 'not found' })
+    : route.fulfill({ status: 200, headers: cors, contentType: 'image/png', body: PNG_1PX }));
+}
+
+/** Makes every image upload to Storage fail (403, so the SDK gives up at once instead of retrying). */
+async function failImageUploads(page: Page): Promise<() => Promise<void>> {
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,PUT,OPTIONS' };
+  const upload = /\/v0\/b\/[^/]+\/o(\?|$)/;
+  const handler = async (route: any) => {
+    const method = route.request().method();
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    if (method === 'POST') return route.fulfill({ status: 403, headers: cors, contentType: 'application/json',
+      body: JSON.stringify({ error: { code: 403, message: 'Permission denied.' } }) });
+    return route.fallback();
+  };
+  await page.route(upload, handler);
+  return () => page.unroute(upload, handler);
+}
+
+/** A date input value for tomorrow. */
+function tomorrowText(): string {
+  const t = new Date(Date.now() + 24 * HOUR);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}`;
+}
+
+/** The dialog's messages stay until OK is pressed; press it so the message cannot cover the next button. */
+async function dismissMessage(page: Page): Promise<void> {
+  const ok = page.locator('.mat-mdc-snack-bar-container button, .mat-mdc-snack-bar-action');
+  await ok.first().click();
+  await expect(page.locator('.mat-mdc-snack-bar-container')).toHaveCount(0);
+}
+
+async function recordsTitled(title: string): Promise<any[]> {
+  return queryWhere('notificationrecord', [['title', '==', title]]);
+}
+
 const rowNamed = (page: Page, name: string) => page.getByTestId('ahn-saved-row').filter({ hasText: `${TAG} ${name}` });
 
 test.describe('Notification dialog — redesign', () => {
   let guard: ConsoleGuard;
+  let expectedErrors: RegExp[] = [];   // console errors a case provokes on purpose
   test.beforeAll(async () => { await cleanup(); await seed(); });
   test.afterAll(() => cleanup());
   test.beforeEach(async ({ page }) => {
     guard = attachConsoleGuard(page);
+    expectedErrors = [];
     page.on('dialog', d => d.accept());   // "Are you sure…" confirms and the screen's "sent" alert
     await installWshopStubs(page);
     await loginAsWshopAdmin(page);
   });
-  test.afterEach(() => assertNoFatal(guard, 'notification dialog redesign: no fatal console errors / pageerrors'));
+  test.afterEach(() => assertNoFatal(guard, 'notification dialog redesign: no fatal console errors / pageerrors', expectedErrors));
 
   test('WND-01 header, people list, tabs, footer guidance and closing', async ({ page }) => {
     await openDialog(page);
@@ -271,5 +328,74 @@ test.describe('Notification dialog — redesign', () => {
     await expect(page.getByTestId('ahn-apps'), 'WND-05: the dialog closes').toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => (await queryWhere('notificationrecord', [['title', '==', `${TAG} act send me`]])).length,
       { message: 'WND-05: a notification record is written', timeout: 30_000 }).toBe(1);
+  });
+
+  test('WND-06 an image that fails to upload stops Save and Schedule; once it uploads, it is scheduled with the image', async ({ page }) => {
+    expectedErrors = [/Image upload failed/, /status of 403/];
+    await openDialog(page);
+    const title = `${TAG} scheduled with image`;
+    const stopUploads = await failImageUploads(page);
+    await page.getByTestId('ahn-image-input').setInputFiles({ name: 'dot.png', mimeType: 'image/png', buffer: PNG_1PX });
+    await page.getByTestId('ahn-title').fill(title);
+    await page.getByTestId('ahn-message').fill('With a picture.');
+
+    // [NEGATIVE CONTROL] Save for later: stopped, told, nothing saved, the form kept.
+    await page.getByTestId('ahn-save').click();
+    await expect(page.getByTestId('ahn-image-error'), 'WND-06: the failed upload is shown')
+      .toHaveText("The image didn't upload. Try again, or remove it.", { timeout: 30_000 });
+    await expect(page.getByTestId('ahn-title')).toHaveValue(title);
+    await expect(page.getByTestId('ahn-image-remove'), 'WND-06: the chosen image is kept').toBeVisible();
+    await dismissMessage(page);
+
+    // [NEGATIVE CONTROL] Schedule: stopped the same way.
+    await page.getByTestId('ahn-when-later').click();
+    await page.getByTestId('ahn-later-date').fill(tomorrowText());
+    await page.getByTestId('ahn-later-time').fill('10:00');
+    await page.getByTestId('ahn-schedule').click();
+    await expect(page.getByTestId('ahn-image-error')).toHaveText("The image didn't upload. Try again, or remove it.");
+    await expect(page.locator('.mat-mdc-snack-bar-label')).toContainText("The image didn't upload, so nothing was saved");
+    await dismissMessage(page);
+    await page.waitForTimeout(1500);   // give a wrong save time to land
+    expect(await savedByTitle(title), 'WND-06: nothing saved or scheduled without the image').toHaveLength(0);
+
+    // Uploads work again → Schedule stores the image link.
+    await stopUploads();
+    await page.getByTestId('ahn-schedule').click();
+    await expect.poll(async () => (await savedByTitle(title)).length, { message: 'WND-06: scheduled once', timeout: 30_000 }).toBe(1);
+    const [doc] = await savedByTitle(title) as any[];
+    expect(doc).toMatchObject({ schedule: true, sent: false });
+    expect(doc.notificationimage, 'WND-06: scheduled with the uploaded image').toMatch(UPLOADED_IMAGE);
+  });
+
+  test('WND-07 Send now on a saved notification keeps its image (from the list and after Edit); a missing image stops it', async ({ page }) => {
+    expectedErrors = [/Saved image download failed/, /status of 404/];
+    await serveSeedImages(page);
+    await openDialog(page);
+    await openSaved(page, `${TAG} img`);
+
+    // [NEGATIVE CONTROL] its image cannot be fetched → not sent, the dialog stays, the admin is told.
+    await rowNamed(page, 'img broken').getByTestId('ahn-row-send').click();
+    await expect(page.locator('.mat-mdc-snack-bar-label'), 'WND-07: told why')
+      .toContainText("Couldn't get this notification's image", { timeout: 30_000 });
+    await expect(page.getByTestId('ahn-apps'), 'WND-07: the dialog stays open').toBeVisible();
+    await dismissMessage(page);
+    await page.waitForTimeout(1500);
+    expect(await recordsTitled(`${TAG} img broken`), 'WND-07: nothing sent').toHaveLength(0);
+
+    // From the list: sent with its image (uploaded again by the screen, like a newly chosen one).
+    await rowNamed(page, 'img send me').getByTestId('ahn-row-send').click();
+    await expect(page.getByTestId('ahn-apps'), 'WND-07: the dialog closes').toHaveCount(0, { timeout: 30_000 });
+    await expect.poll(async () => ((await recordsTitled(`${TAG} img send me`))[0] as any)?.notificationimage ?? null,
+      { message: 'WND-07: sent from the list with its image', timeout: 30_000 }).toMatch(UPLOADED_IMAGE);
+
+    // After Edit, Send now: the kept image goes too.
+    await openDialog(page);
+    await openSaved(page, `${TAG} img`);
+    await rowNamed(page, 'img edit me').getByTestId('ahn-row-edit').click();
+    await expect(page.getByTestId('ahn-image-remove'), 'WND-07: the saved image is shown').toBeVisible();
+    await page.getByTestId('ahn-send-now').click();
+    await expect(page.getByTestId('ahn-apps'), 'WND-07: the dialog closes').toHaveCount(0, { timeout: 30_000 });
+    await expect.poll(async () => ((await recordsTitled(`${TAG} img edit me`))[0] as any)?.notificationimage ?? null,
+      { message: 'WND-07: sent after Edit with its image', timeout: 30_000 }).toMatch(UPLOADED_IMAGE);
   });
 });
