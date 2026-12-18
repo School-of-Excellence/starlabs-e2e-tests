@@ -1,11 +1,13 @@
 // workshop-dashboard-top-tags-affiliate.spec.ts — the workshop dashboard's Top tags card: the "From affiliate" row
 // (operator 2026-12-18: "in the Top tags i want to show the user from affiliate also … in the new_user_data we have affiliate").
-//   WTA-01  The row: "From affiliate", "<n> · <pct>%" against a Firestore oracle (2 of 5 = 40%); it is NOT one of the
+//   WTA-01  The row: "From affiliate", "<n> · <pct>%" against a Firestore oracle (3 of 6 = 50%); it is NOT one of the
 //           tag rows (the single tag row is unchanged) and the click hint shows
-//   WTA-02  A click opens the side panel titled "From affiliate" with exactly the two affiliate sign-ups — never the
+//   WTA-02  A click opens the side panel titled "From affiliate" with exactly the three affiliate sign-ups — never the
 //           new user without an affiliate, the blank affiliate map, the metadata-only person or the non-enrolled one
 //   WTA-03  A workshop whose enrolled people have no affiliate shows no row once new_user_data has landed, although
 //           an affiliate sign-up exists in new_user_data (enrolled nowhere); the empty tag line stays, with no hint
+//   WTA-04  In that panel each person shows who they came through (operator 2026-12-18): the affiliate's name read from
+//           participant metadata by the saved id, else the saved email, else the code; the code after a name or email
 //
 // Recon: starlabs-angular src/app/New-Workshop/workshop-dashboard/
 //   • workshop-dashboard.glance.ts — hasAffiliate (the new_user_data doc's `affiliate` map has a non-blank code,
@@ -14,10 +16,13 @@
 //   • workshop-dashboard.component.ts computeAffiliateRow — runs with the Top tags rows; empty until the one-time
 //     new_user_data read is 'ready'; fills metrics 'fromAffiliate', which onMetricClick's generic branch opens
 //     (heading = statusDisplayMap 'From affiliate', subtitle "All Participants - From affiliate").
-//   • workshop-dashboard.component.html — a div.wdx-gl-aff under the tag list (or the empty line), shown only when n > 0.
+//   • affiliateLine / affiliateOwnerIds (glance.ts) + loadAffiliateNames (component) — the names are read from
+//     `participant metadata` when the panel opens; until then the line shows the email or code.
+//   • workshop-dashboard.component.html — a div.wdx-gl-aff under the tag list (or the empty line), shown only when n > 0;
+//     span[data-testid=wdash-side-affiliate] "Affiliate: <who>" + span wdash-side-affiliate-code " · <code>" on each card.
 //
-// Hook prefix: `wdash-*` (workshop-dashboard.component.html). wdash-top-tags-affiliate and -affiliate-count are new with
-// this change, so the hub-ahead guard (scripts/readiness/landed-specs.cjs) skips this FILE on app branches that predate it;
+// Hook prefix: `wdash-*` (workshop-dashboard.component.html). wdash-top-tags-affiliate, -affiliate-count,
+// wdash-side-affiliate and -affiliate-code are new with this change, so the hub-ahead guard (scripts/readiness/landed-specs.cjs) skips this FILE on app branches that predate it;
 // the Top tags cases in workshop-dashboard-glance.spec.ts keep running there.
 //
 // THE WORLD (seedTopAffWorld in support/wshop.ts — its OWN run-tagged workshops; W_DASH and the glance worlds are untouched).
@@ -93,9 +98,10 @@ test.describe('Workshop dashboard — Top tags: From affiliate', () => {
   test('WTA-01 the From affiliate row: its count and percent, apart from the tag rows', async ({ page }) => {
     const o = await oracle('AFF');
     // Pinned to the seed: a wrong seed fails here, not as an app bug.
-    expect(sorted(o.affiliate), 'WTA-01 oracle: the two affiliate sign-ups').toEqual(sorted([P.affNew.id, P.affMoved.id]));
-    expect(o.enrolled.length, 'WTA-01 oracle: five enrolled').toBe(5);
-    expect(o.pct, 'WTA-01 oracle: 2 of 5').toBe(40);
+    expect(sorted(o.affiliate), 'WTA-01 oracle: the three affiliate sign-ups')
+      .toEqual(sorted([P.affNew.id, P.affMoved.id, P.affEmail.id]));
+    expect(o.enrolled.length, 'WTA-01 oracle: six enrolled').toBe(6);
+    expect(o.pct, 'WTA-01 oracle: 3 of 6').toBe(50);
 
     await loginAsWshopAdmin(page);
     await openDashboard(page, wsTopAff.AFF);
@@ -112,14 +118,17 @@ test.describe('Workshop dashboard — Top tags: From affiliate', () => {
     // Not a tag: the one seeded tag is still the only tag row, with its own count.
     await expect(page.getByTestId('wdash-top-tag'), 'WTA-01: the tag rows are unchanged').toHaveCount(1);
     await expect(page.getByTestId('wdash-top-tag-name'), 'WTA-01: the tag row is the seeded tag').toHaveText([wsTopAff.TAG.name]);
-    await expect(page.getByTestId('wdash-top-tag-count'), 'WTA-01: the tag row counts its own people').toHaveText(['2 · 40%']);
+    // affNew and plainNew carry the tag.
+    await expect(page.getByTestId('wdash-top-tag-count'), 'WTA-01: the tag row counts its own people')
+      .toHaveText([`2 · ${Math.round((2 / o.enrolled.length) * 100)}%`]);
     await expect(page.getByTestId('wdash-top-tags-empty'), 'WTA-01: no empty line').toHaveCount(0);
     await expect(card, 'WTA-01: the click hint').toContainText('click a tag to open its people');
   });
 
   test('WTA-02 a click opens exactly the people who signed up through an affiliate', async ({ page }) => {
     const o = await oracle('AFF');
-    expect(sorted(o.affiliate), 'WTA-02 oracle: the two affiliate sign-ups').toEqual(sorted([P.affNew.id, P.affMoved.id]));
+    expect(sorted(o.affiliate), 'WTA-02 oracle: the three affiliate sign-ups')
+      .toEqual(sorted([P.affNew.id, P.affMoved.id, P.affEmail.id]));
 
     await loginAsWshopAdmin(page);
     await openDashboard(page, wsTopAff.AFF);
@@ -156,5 +165,51 @@ test.describe('Workshop dashboard — Top tags: From affiliate', () => {
     await expect(page.getByTestId('wdash-top-tags-affiliate'), 'WTA-03: no From affiliate row').toHaveCount(0);
     await expect(page.getByTestId('wdash-top-tags-affiliate-count'), 'WTA-03: no count').toHaveCount(0);
     await expect(page.getByTestId('wdash-top-tags'), 'WTA-03: no click hint').not.toContainText('click a tag to open its people');
+  });
+
+  test('WTA-04 each person in the panel shows who they came through: name, else email, else code', async ({ page }) => {
+    const o = await oracle('AFF');
+    // The expected line per person, re-derived from Firestore: the name behind the saved id, else the email, else the code.
+    const want = new Map<string, { who: string; code: string }>();
+    for (const pid of o.affiliate) {
+      const a: any = (await getDoc('new_user_data', pid) as any)?.affiliate || {};
+      const t = (v: any) => (typeof v === 'string' ? v.trim() : '');
+      const owner: any = t(a.profileid) ? await getDoc('participant metadata', t(a.profileid)) : null;
+      const who = t(owner?.name) || t(a.email) || t(a.code);
+      want.set(pid, { who, code: t(a.code) && t(a.code) !== who ? t(a.code) : '' });
+    }
+    // Pinned to the seed: one person per fallback.
+    expect(want.get(P.affMoved.id), 'WTA-04 oracle: affMoved → the owner\'s name').toEqual({ who: wsTopAff.OWNER.name, code: 'ZZ-AFTOWN-RDM' });
+    expect(want.get(P.affEmail.id), 'WTA-04 oracle: affEmail → the email').toEqual({ who: wsTopAff.NOBODY.email, code: 'ZZ-AFTNOB-TLV' });
+    expect(want.get(P.affNew.id), 'WTA-04 oracle: affNew → the code alone').toEqual({ who: 'ZZ-AFTNEW-KQP', code: '' });
+
+    await loginAsWshopAdmin(page);
+    await openDashboard(page, wsTopAff.AFF);
+    await newUserDataLanded(page, o, 'WTA-04');
+    await expect(page.getByTestId('wdash-top-tags-affiliate'), 'WTA-04: the row is there').toHaveCount(1, { timeout: 30_000 });
+    await page.getByTestId('wdash-top-tags-affiliate').click();
+    await expect(page.getByTestId('wdash-panel-heading'), 'WTA-04: the From affiliate panel').toHaveText('From affiliate', { timeout: 30_000 });
+
+    const card = (k: TopAffPersonKey) => page.locator('.participant-panel mat-card.participant-card').filter({ hasText: P[k].name });
+    for (const k of ['affMoved', 'affEmail', 'affNew'] as TopAffPersonKey[]) {
+      const w = want.get(P[k].id)!;
+      await expect(card(k), `WTA-04: ${k}'s card`).toHaveCount(1, { timeout: 30_000 });
+      // The name arrives with a read made when the panel opens: wait for the final text.
+      await expect(card(k).getByTestId('wdash-side-affiliate'), `WTA-04: ${k}'s line`)
+        .toHaveText(`Affiliate: ${w.who}${w.code ? ` · ${w.code}` : ''}`, { timeout: 30_000 });
+      await expect(card(k).getByTestId('wdash-side-affiliate-code'), `WTA-04: ${k}'s code part`).toHaveCount(w.code ? 1 : 0);
+      if (w.code) await expect(card(k).getByTestId('wdash-side-affiliate-code')).toHaveText(`· ${w.code}`);
+    }
+    // The raw ids never show.
+    await expect(page.locator('.participant-panel'), 'WTA-04: no raw affiliate id').not.toContainText(wsTopAff.OWNER.id);
+    await expect(page.locator('.participant-panel'), 'WTA-04: no raw unknown id').not.toContainText(wsTopAff.NOBODY.id);
+    await page.getByTestId('wd-close-participant-panel-61').click();
+    await expect(page.locator('aside.participant-panel'), 'WTA-04: panel closed').not.toHaveClass(/panel-visible/);
+
+    // Only in this panel: Total Enrolled lists the same people without the line.
+    await page.getByTestId('wd-on-metric-click-6').click();
+    await expect(page.getByTestId('wd-close-participant-panel-61'), 'WTA-04: Total Enrolled opens').toBeVisible({ timeout: 30_000 });
+    await expect(card('affMoved'), 'WTA-04: affMoved is in Total Enrolled').toHaveCount(1, { timeout: 30_000 });
+    await expect(page.locator('.participant-panel').getByTestId('wdash-side-affiliate'), 'WTA-04: no affiliate line elsewhere').toHaveCount(0);
   });
 });

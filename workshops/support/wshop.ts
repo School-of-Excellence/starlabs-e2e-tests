@@ -2422,11 +2422,14 @@ export async function clearAffiliateNewUsers(): Promise<void> {
 //           affNew     new_user_data with an affiliate code, still new                → counted
 //           affMoved   new_user_data with the affiliate's profileid + email, moved to existing
 //                      (and a participant metadata row, as a moved person has)        → counted
+//           affEmail   new_user_data with an affiliate id nobody has + an email        → counted
+//         The panel line (2026-12-18): affMoved → OWNER's name · code; affEmail → the email · code; affNew → the code
+//         alone. OWNER is a participant metadata row with no profile_data, so no Cloud Function renames it.
 //           plainNew   new_user_data, no affiliate map                                → not counted
 //           blankAff   new_user_data, an affiliate map whose code/profileid/email are blank → not counted
 //           meta       participant metadata only, no new_user_data                   → not counted
 //         plus outsider: new_user_data WITH an affiliate code, enrolled NOWHERE              → never counted
-//         → From affiliate 2 of 5 = 40%. affNew and plainNew carry one tag, so Top tags has exactly one row.
+//         → From affiliate 3 of 6 = 50%. affNew and plainNew carry one tag, so Top tags has exactly one row.
 //   NONE  plainNew and meta only, no tags → no From affiliate row (although the outsider's sign-up exists),
 //         and the empty line "No tags on enrolled people yet." with no hint.
 // The affiliate map is the app's own shape (see seedAffiliateNewUsers). Codes have their own ZZ- shape.
@@ -2435,11 +2438,13 @@ export const wsTopAff = {
   AFF: `${RUN}_W_aft_aff`,
   NONE: `${RUN}_W_aft_none`,
   TAG: { id: `${RUN}_aft_tag`, name: `AFT Tag ${RUN}` },
-  OWNER: { id: `${RUN}_aft_owner`, email: `${RUN}_aft_owner@example.com` },
+  OWNER: { id: `${RUN}_aft_owner`, name: `AFT Owner Anu ${RUN}`, email: `${RUN}_aft_owner@example.com` },
+  NOBODY: { id: `${RUN}_aft_nobody`, email: `${RUN}_aft_nobody@example.com` },
 };
 export const wsTopAffPeople = {
   affNew: { id: `${RUN}_aft_affnew`, name: `AFT Aditi Affiliate ${RUN}` },
   affMoved: { id: `${RUN}_aft_affmoved`, name: `AFT Bhavna Moved ${RUN}` },
+  affEmail: { id: `${RUN}_aft_affemail`, name: `AFT Gauri Email ${RUN}` },
   plainNew: { id: `${RUN}_aft_plainnew`, name: `AFT Charu Plain ${RUN}` },
   blankAff: { id: `${RUN}_aft_blankaff`, name: `AFT Divya Blank ${RUN}` },
   meta: { id: `${RUN}_aft_meta`, name: `AFT Esha Meta ${RUN}` },
@@ -2448,7 +2453,7 @@ export const wsTopAffPeople = {
 export type TopAffPersonKey = keyof typeof wsTopAffPeople;
 /** Who is enrolled where (the enrolled doc id is `${RUN}_aft_enr_<workshop>_<key>`). */
 export const wsTopAffEnrolled: Record<'AFF' | 'NONE', TopAffPersonKey[]> = {
-  AFF: ['affNew', 'affMoved', 'plainNew', 'blankAff', 'meta'],
+  AFF: ['affNew', 'affMoved', 'affEmail', 'plainNew', 'blankAff', 'meta'],
   NONE: ['plainNew', 'meta'],
 };
 export const wsTopAffEnrolledId = (w: 'AFF' | 'NONE', k: TopAffPersonKey) => `${RUN}_aft_enr_${w.toLowerCase()}_${k}`;
@@ -2493,6 +2498,12 @@ export async function seedTopAffWorld(): Promise<void> {
       affiliate: affiliate({ code: 'ZZ-AFTOWN-RDM', profileid: W.OWNER.id, email: W.OWNER.email }),
     }),
     meta('affMoved'),
+    newUser('affEmail', {
+      affiliatecode: 'ZZ-AFTNOB-TLV',
+      affiliate: affiliate({ code: 'ZZ-AFTNOB-TLV', profileid: W.NOBODY.id, email: W.NOBODY.email }),
+    }),
+    db.collection('participant metadata').doc(W.OWNER.id).set({
+      docid: W.OWNER.id, profileid: W.OWNER.id, name: W.OWNER.name, email: W.OWNER.email, ...tag }),
     newUser('plainNew', {}),
     newUser('blankAff', { affiliate: affiliate({ code: '', profileid: '', email: '  ' }) }),
     meta('meta'),
@@ -2523,6 +2534,7 @@ export async function clearTopAffWorld(): Promise<void> {
     ...(Object.keys(P) as TopAffPersonKey[]).map(k => drop('new_user_data', P[k].id)),
     drop('participant metadata', P.affMoved.id),
     drop('participant metadata', P.meta.id),
+    drop('participant metadata', wsTopAff.OWNER.id),
   ]);
 }
 
