@@ -191,3 +191,9 @@ test.describe('Events — event editor eligibility + Configure CTA (live-maratho
     });
   });
 });
+
+// Surya pull 2026-12-18: the hero event message. Registered, not driven (ECTA-01 asserts the fields it seeds).
+test.fixme('ECTA-ADDR1 hero event message field addressable (deferred behavioral)', async ({ page }) => {
+  await page.goto('/create_event', { waitUntil: 'domcontentloaded' });
+  expect(page.getByTestId('ecta-heroeventmessage')).toBeTruthy();
+});

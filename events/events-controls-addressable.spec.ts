@@ -230,6 +230,20 @@ test.describe('Events interactive controls — addressable + mount smoke (non-AT
     expect(page.getByTestId('pf-table-select-all')).toBeTruthy();
     expect(page.getByTestId('pf-table-row-select')).toBeTruthy();
     expect(page.getByTestId('pf-row-assign-product')).toBeTruthy();
+    // Surya pull 2026-12-18: Event insights side panel and the per-sub-event approve pop-up (hero events).
+    expect(page.getByTestId('pf-insights-toggle')).toBeTruthy();
+    expect(page.getByTestId('pf-insights-scrim')).toBeTruthy();
+    expect(page.getByTestId('pf-insights-close')).toBeTruthy();
+    expect(page.getByTestId('pf-insights-addon')).toBeTruthy();
+    expect(page.getByTestId('pf-insights-upgrade')).toBeTruthy();
+    expect(page.getByTestId('pf-insights-continuity')).toBeTruthy();
+    expect(page.getByTestId('pf-us-close')).toBeTruthy();
+    expect(page.getByTestId('pf-us-search')).toBeTruthy();
+    expect(page.getByTestId('pf-us-search-clear')).toBeTruthy();
+    expect(page.getByTestId('pf-us-col-all')).toBeTruthy();
+    expect(page.getByTestId('pf-us-cell')).toBeTruthy();
+    expect(page.getByTestId('pf-us-cancel')).toBeTruthy();
+    expect(page.getByTestId('pf-us-proceed')).toBeTruthy();
     expect(page.getByTestId('pf-row-revoke')).toBeTruthy();
     expect(page.getByTestId('pf-table-clear-filter')).toBeTruthy();
     expect(page.getByTestId('pf-import-toggle-add')).toBeTruthy();

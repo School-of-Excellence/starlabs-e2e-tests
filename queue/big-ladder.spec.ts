@@ -118,4 +118,17 @@ test.describe('BIG — Leaderboard (B!G-journey roster, per-participant metrics,
       page.getByTestId('bld-side-pill-missed'), page.getByTestId('bld-side-pill-completed'), page.getByTestId('bld-side-search-content'),
     ]) expect(l).toBeTruthy();
   });
+
+  // Surya pull 2026-12-18: finance health pills and the Extended Life Impact tab. That tab READS ATC (firestore-atc
+  // atc_alpha), and ATC readers stay out of the test pipeline (starlabs-angular CLAUDE.md), so no case may click
+  // bld-cell-extended-impact or bld-side-tab-impact. The app reads ATC only when that tab is shown, so BLD-03's panel
+  // (opened on the Level tab) makes no ATC read.
+  test.fixme('BLD-ADDR2 finance health pills + Extended Life Impact hooks addressable (never driven: ATC)', async ({ page }) => {
+    await page.goto('/big-leaderboard', { waitUntil: 'domcontentloaded' });
+    expect(page.getByTestId('bld-fin-good')).toBeTruthy();
+    expect(page.getByTestId('bld-fin-atrisk')).toBeTruthy();
+    expect(page.getByTestId('bld-cell-extended-impact')).toBeTruthy();
+    expect(page.getByTestId('bld-side-tab-impact')).toBeTruthy();
+    expect(page.getByTestId('bld-impact-years')).toBeTruthy();
+  });
 });

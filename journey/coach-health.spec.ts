@@ -795,6 +795,21 @@ test.describe('Journey — JC Health (finance tiles, Needs-attention rule, A&H t
     expect(page.getByTestId('jcso-export')).toBeTruthy();
   });
 
+  // Sashong pull 2026-12-18 (starlabs-angular specs/journals/2026-12-18-pull-sashong-opportunity-health.md): the sixth
+  // health state OPPORTUNITY and the Participant health tab's Status / Journey / Financial filters. Registered, not
+  // driven: no seeded participant carries an OPPORTUNITY health state yet.
+  test.fixme('JCH-ADDR4 Opportunity health state + Participant health filters addressable (deferred behavioral)', async ({ page }) => {
+    await page.goto('/journey-coach-health', { waitUntil: 'domcontentloaded' });
+    expect(page.getByTestId('jchd-hq-opportunity')).toBeTruthy();
+    expect(page.getByTestId('jchd-hc-opportunity')).toBeTruthy();
+    expect(page.getByTestId('jchd-ov-health-opportunity')).toBeTruthy();
+    expect(page.getByTestId('jchd-ov-health-filters')).toBeTruthy();
+    expect(page.getByTestId('jchd-ov-health-f-status')).toBeTruthy();
+    expect(page.getByTestId('jchd-ov-health-f-journey')).toBeTruthy();
+    expect(page.getByTestId('jchd-ov-health-f-finance')).toBeTruthy();
+    expect(page.getByTestId('jchd-ov-health-reset')).toBeTruthy();
+  });
+
   // ---- hooks no case drives yet ----
   test.fixme('JCH-ADDR1 A&H opportunity chip, drill-down Close, source pills, slide-over show-all / Ask A&H toggle addressable (deferred behavioral)', async ({ page }) => {
     await page.goto('/journey-coach-health', { waitUntil: 'domcontentloaded' });

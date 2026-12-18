@@ -442,4 +442,10 @@ test.describe('Journey — coach dashboards (real UI, anti-circular)', () => {
     expect(page.getByTestId('jcomd-btn-panel-export')).toBeTruthy();
     expect(page.getByTestId('jcomd-inp-panel-search')).toBeTruthy();
   });
+
+  // Opportunity in the Participant Health strip (Sashong pull 2026-12-18). Registered until a case seeds an OPPORTUNITY state.
+  test.fixme('JCD-ADDR2 Participant Health Opportunity legend addressable (deferred behavioral)', async ({ page }) => {
+    await page.goto('/JourneycoachDashboard-new', { waitUntil: 'domcontentloaded' });
+    expect(page.getByTestId('jcd-ph-opportunity')).toBeTruthy();
+  });
 });
