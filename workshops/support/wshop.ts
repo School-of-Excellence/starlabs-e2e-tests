@@ -2439,7 +2439,8 @@ export const wsTopAff = {
   NONE: `${RUN}_W_aft_none`,
   TAG: { id: `${RUN}_aft_tag`, name: `AFT Tag ${RUN}` },
   OWNER: { id: `${RUN}_aft_owner`, name: `AFT Owner Anu ${RUN}`, email: `${RUN}_aft_owner@example.com` },
-  NOBODY: { id: `${RUN}_aft_nobody`, email: `${RUN}_aft_nobody@example.com` },
+  // The email must not contain the id: WTA-04 shows this email and asserts the raw id never appears.
+  NOBODY: { id: `${RUN}_aft_nobody`, email: `${RUN}_aft_referrer@example.com` },
 };
 export const wsTopAffPeople = {
   affNew: { id: `${RUN}_aft_affnew`, name: `AFT Aditi Affiliate ${RUN}` },
