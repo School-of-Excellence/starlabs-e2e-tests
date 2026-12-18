@@ -113,7 +113,7 @@ test.describe('Comms — email templates show whether Postmark has them (PMS)', 
 
     // Stuck + Refused = 2; Removed Template (deleted, also stuck) must not be counted.
     await expect(page.getByTestId('cet-postmark-strip'), 'PMS-02: the strip counts the 2 stuck/refused, not the deleted one')
-      .toContainText(/(^|\s)2 templates are not in Postmark\./);
+      .toContainText(/(?<!\d)2 templates are not in Postmark\./); // the icon's text 'warning' runs straight into the 2
     await page.getByTestId('cet-postmark-strip-show').click();
 
     await expect(row(page, pmTemplateNames.stuck), 'PMS-02: the stuck template is listed').toBeVisible();
