@@ -55,6 +55,11 @@ export const commsIds = {
   EMAIL_PENDING: `${RUN}_email_pending`,
   EMAIL_CF: `${RUN}_email_cf`,
   EMAIL_ARCHIVE_CF: `${RUN}_email_archive_cf`,
+  // Postmark status on /email-templates (PMS-01..06). Mirrors seed-comms.js ID + pmTemplateDocs().
+  EMAIL_PM_STUCK: `${RUN}_email_pm_stuck`,
+  EMAIL_PM_REFUSED: `${RUN}_email_pm_refused`,
+  EMAIL_PM_BADHTML: `${RUN}_email_pm_badhtml`,
+  EMAIL_PM_DELETED: `${RUN}_email_pm_deleted`,
   NOTIF_LOG: `${RUN}_notif_log`,
   // /channel-templates — CN-18..CN-23. Mirrors the ID block in seed-comms.js.
   CT_APPROVED: `${RUN}_chan_tmpl_approved`,
@@ -168,6 +173,32 @@ export async function resetEmailTemplateCf(): Promise<void> {
     { postmarkstatus: 'pending', templatevalidated: false, templatestatus: 'created', active: false },
     { merge: true },
   );
+}
+
+/** The PMS-* template names, exactly as seed-comms.js pmTemplateDocs() writes them. */
+export const pmTemplateNames = {
+  stuck: `Stuck Email ${RUN}`,
+  refused: `Refused Email ${RUN}`,
+  badHtml: `Bad Html Email ${RUN}`,
+  deleted: `Deleted Stuck Email ${RUN}`,
+};
+
+/**
+ * Put the four PMS-* email templates back exactly as seeded (whole-doc set, no merge), so Send again / Approve
+ * from an earlier case or run (which write approvedDate, flip templatevalidated, and in PMS-03/04 get the stand-in
+ * cloud-function write) never leak into the next case. PRECONDITION only: no value a case asserts is written here
+ * that the case then reads back as the app's.
+ */
+export async function resetPostmarkTemplates(): Promise<void> {
+  const admin = seed.initAdmin();
+  const db = admin.firestore();
+  const T = admin.firestore.Timestamp;
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { pmTemplateDocs } = require('../seed-comms');
+  const docs = pmTemplateDocs(RUN, (h: number) => T.fromMillis(Date.now() - h * 3600e3));
+  for (const [id, doc] of Object.entries(docs)) {
+    await db.collection('email templates').doc(id).set({ ...(doc as object), testrunid: RUN, _testdata: true });
+  }
 }
 
 /**

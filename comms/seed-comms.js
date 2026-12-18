@@ -27,6 +27,37 @@ const { seed, seedDashboardRoutes, TAG, initAdminAuto } = require('../lib/seed-c
 
 const TESTRUNID = process.env.COMM_RUNID || 'comm';
 
+/**
+ * The four PMS-* email templates (template-postmark-status.spec.ts), keyed by doc id. Exported so the spec's reset
+ * writes exactly what the seed wrote. `ago(h)` → a Firestore Timestamp h hours ago.
+ *  - stuck:   approved, no Postmark id                      → "Not in Postmark" + Send again (the 77 on production)
+ *  - refused: approval undone, Postmark's reason saved      → "Postmark refused it" + the reason in plain words
+ *  - badhtml: waiting, HTML Postmark always refuses          → the Save check (Google Fonts link + "{{name," open)
+ *  - deleted: stuck but deleted                              → never counted (negative control)
+ */
+function pmTemplateDocs(run, ago) {
+  const base = (id, name) => ({
+    docid: id, templatename: name, type: 'email', subject: 'Test Subject', htmlbody: '<p>Hello {{name}}</p>',
+    textbody: 'Hello', templatealias: `${name.replace(/\s+/g, '-')}-alias`, category: 'Test', subcategory: 'Unit',
+    servername: 'POSTMARK_STARLABS_TEST', templatetype: 'Standard', date: ago(5), createddate: ago(5),
+  });
+  const stuck = { templatevalidated: true, templatestatus: 'created', postmarkstatus: 'pending', active: false, approvedDate: ago(30) };
+  return {
+    [`${run}_email_pm_stuck`]: { ...base(`${run}_email_pm_stuck`, `Stuck Email ${run}`), ...stuck },
+    [`${run}_email_pm_refused`]: {
+      ...base(`${run}_email_pm_refused`, `Refused Email ${run}`),
+      templatevalidated: false, templatestatus: 'created', postmarkstatus: 'pending', active: false,
+      postmarkerror: "The 'HtmlBody' could not be parsed.", postmarkerrorat: ago(2), approvedDate: ago(2),
+    },
+    [`${run}_email_pm_badhtml`]: {
+      ...base(`${run}_email_pm_badhtml`, `Bad Html Email ${run}`),
+      templatevalidated: false, templatestatus: 'created', postmarkstatus: 'pending', active: false,
+      htmlbody: '<html>\n<head>\n<link href="https://fonts.googleapis.com/css2?family=Montserrat" rel="stylesheet">\n</head>\n<body>\n<p>Dear {{name,</p>\n<a href="{{login_link}}">Log in</a>\n</body>\n</html>',
+    },
+    [`${run}_email_pm_deleted`]: { ...base(`${run}_email_pm_deleted`, `Deleted Stuck Email ${run}`), ...stuck, delete: true },
+  };
+}
+
 // ---- deterministic doc ids (run-prefixed; idempotent re-seed) -----------------------------------
 const ID = {
   // notification-record ORACLE doc (CN-12): profileid:[p0,p1,p2], profilesuccess:[p0,p1] -> 66.67%.
@@ -66,6 +97,12 @@ const ID = {
   // the CF flips postmarkstatus->approved on the validate write). Distinct from EMAIL_PENDING so the
   // CN-02 render assertion is never disturbed by a CF run.
   EMAIL_CF: `${TESTRUNID}_email_cf`,
+  // Postmark status on /email-templates (PMS-01..06, template-postmark-status.spec.ts): one template per state the
+  // screen must tell apart, plus a deleted stuck one that must NOT be counted (negative control).
+  EMAIL_PM_STUCK: `${TESTRUNID}_email_pm_stuck`,
+  EMAIL_PM_REFUSED: `${TESTRUNID}_email_pm_refused`,
+  EMAIL_PM_BADHTML: `${TESTRUNID}_email_pm_badhtml`,
+  EMAIL_PM_DELETED: `${TESTRUNID}_email_pm_deleted`,
   // email archive doc (CN-05 sendBatchEmailTest CF — profileid:[p0,p1], status:'created' so the CF fires).
   EMAIL_ARCHIVE_CF: `${TESTRUNID}_email_archive_cf`,
   // notification templates doc (notification template list render).
@@ -361,9 +398,11 @@ async function seedComms() {
     postmarkstatus: status, templatevalidated: validated, templatestatus: 'created',
     active: status === 'approved', date: hoursAgo(4), createddate: hoursAgo(4), ...tag,
   });
-  await db.collection('email templates').doc(ID.EMAIL_APPROVED).set(
-    emailTmpl(ID.EMAIL_APPROVED, `Approved Email ${TESTRUNID}`, 'approved', true),
-  );
+  // A live template has the id Postmark gave it (createPostMarkEmailTemplate writes it on success); the screen
+  // reads "In Postmark" from it (CN-02).
+  await db.collection('email templates').doc(ID.EMAIL_APPROVED).set({
+    ...emailTmpl(ID.EMAIL_APPROVED, `Approved Email ${TESTRUNID}`, 'approved', true), postmarktemplateid: '90001',
+  });
   await db.collection('email templates').doc(ID.EMAIL_PENDING).set(
     emailTmpl(ID.EMAIL_PENDING, `Pending Email ${TESTRUNID}`, 'pending', false),
   );
@@ -375,6 +414,11 @@ async function seedComms() {
   await db.collection('email templates').doc(ID.EMAIL_CF).set(
     emailTmpl(ID.EMAIL_CF, `CF Email ${TESTRUNID}`, 'pending', false),
   );
+  // PMS-* (Postmark status). Shapes are the real production ones from the 2026-12-18 read-only sweep; the specs
+  // reset them through pmTemplateDocs() in support/comms.ts, which this mirrors.
+  for (const [id, doc] of Object.entries(pmTemplateDocs(TESTRUNID, hoursAgo))) {
+    await db.collection('email templates').doc(id).set({ ...doc, ...tag });
+  }
 
   // 7b) EMAIL ARCHIVE — CF-side-effect precondition (CN-05 sendBatchEmailTest, skip-graceful). The CF
   //    fires onCreate `email archive` when status != 'queued' (recon risk #2) and writes one `email logs`
@@ -442,7 +486,7 @@ async function seedComms() {
     TESTRUNID, ID, PF, EMAIL, UID,
     counts: {
       notificationrecord: 2, 'zoom recordings backup': 2, supportchat: 2, onewaytemplates: 1,
-      'email templates': 3, 'notification templates': 1, 'email archive': 1, 'notifications/logs': 1,
+      'email templates': 7, 'notification templates': 1, 'email archive': 1, 'notifications/logs': 1,
       'participant metadata': 2,
     },
   };
@@ -499,7 +543,7 @@ async function teardownComms() {
   return n;
 }
 
-module.exports = { TESTRUNID, ID, PF, EMAIL, UID, ROUTES, SEEDED, seedComms, teardownComms };
+module.exports = { TESTRUNID, ID, PF, EMAIL, UID, ROUTES, SEEDED, seedComms, teardownComms, pmTemplateDocs };
 
 if (require.main === module) {
   const mode = process.argv[2];
