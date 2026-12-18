@@ -92,7 +92,8 @@ async function openDialog(page: Page): Promise<void> {
   await expect(page.getByTestId('ahn-apps'), 'the Notification dialog opens').toBeVisible({ timeout: 30_000 });
 }
 
-/** Saved tab, searched down to this file's rows. */
+/** Saved tab, searched down to this file's rows. (The app checkboxes live on the Compose tab only: whether the
+ *  dialog is open is read from its header ×, `ahn-close`, which both tabs show.) */
 async function openSaved(page: Page, search: string = TAG): Promise<void> {
   await page.getByTestId('ahn-tab-saved').click();
   await page.getByTestId('ahn-table-filter').fill(search);
@@ -331,7 +332,7 @@ test.describe('Notification dialog — redesign', () => {
 
     // Send now (after "Are you sure?") sends it from this screen to the selected person.
     await rowNamed(page, 'act send me').getByTestId('ahn-row-send').click();
-    await expect(page.getByTestId('ahn-apps'), 'WND-05: the dialog closes').toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId('ahn-close'), 'WND-05: the dialog closes').toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => (await queryWhere('notificationrecord', [['title', '==', `${TAG} act send me`]])).length,
       { message: 'WND-05: a notification record is written', timeout: 30_000 }).toBe(1);
   });
@@ -383,14 +384,14 @@ test.describe('Notification dialog — redesign', () => {
     await rowNamed(page, 'img broken').getByTestId('ahn-row-send').click();
     await expect(page.locator('.mat-mdc-snack-bar-container').last(), 'WND-07: told why')
       .toContainText("Couldn't get this notification's image", { timeout: 30_000 });
-    await expect(page.getByTestId('ahn-apps'), 'WND-07: the dialog stays open').toBeVisible();
+    await expect(page.getByTestId('ahn-close'), 'WND-07: the dialog stays open').toBeVisible();
     await dismissMessage(page);
     await page.waitForTimeout(1500);
     expect(await recordsTitled(`${TAG} img broken`), 'WND-07: nothing sent').toHaveLength(0);
 
     // From the list: sent with its image (uploaded again by the screen, like a newly chosen one).
     await rowNamed(page, 'img send me').getByTestId('ahn-row-send').click();
-    await expect(page.getByTestId('ahn-apps'), 'WND-07: the dialog closes').toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId('ahn-close'), 'WND-07: the dialog closes').toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => ((await recordsTitled(`${TAG} img send me`))[0] as any)?.notificationimage ?? null,
       { message: 'WND-07: sent from the list with its image', timeout: 30_000 }).toMatch(UPLOADED_IMAGE);
 
@@ -400,7 +401,7 @@ test.describe('Notification dialog — redesign', () => {
     await rowNamed(page, 'img edit me').getByTestId('ahn-row-edit').click();
     await expect(page.getByTestId('ahn-image-remove'), 'WND-07: the saved image is shown').toBeVisible();
     await page.getByTestId('ahn-send-now').click();
-    await expect(page.getByTestId('ahn-apps'), 'WND-07: the dialog closes').toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId('ahn-close'), 'WND-07: the dialog closes').toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => ((await recordsTitled(`${TAG} img edit me`))[0] as any)?.notificationimage ?? null,
       { message: 'WND-07: sent after Edit with its image', timeout: 30_000 }).toMatch(UPLOADED_IMAGE);
   });
@@ -444,7 +445,7 @@ test.describe('Notification dialog — redesign', () => {
     await expect(page.getByTestId('ahn-schedule'), 'WND-08: a scheduled one opens on Later').toBeVisible();
     await page.getByTestId('ahn-when-now').click();
     await page.getByTestId('ahn-send-now').click();
-    await expect(page.getByTestId('ahn-apps'), 'WND-08: the dialog closes').toHaveCount(0, { timeout: 30_000 });
+    await expect(page.getByTestId('ahn-close'), 'WND-08: the dialog closes').toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => (await recordsTitled(`${TAG} edit scheduled send`)).length,
       { message: 'WND-08: sent now', timeout: 30_000 }).toBe(1);
     await expect.poll(async () => ((await savedByTitle(`${TAG} edit scheduled send`))[0] as any)?.schedule,
