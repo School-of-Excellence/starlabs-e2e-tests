@@ -597,10 +597,10 @@ test.describe('Engagement dashboard v2 — send from the side panel', () => {
     await expect(dialogs.last().getByRole('heading', { name: 'Send Message' })).toBeVisible({ timeout: 20_000 });
     await dialogs.last().locator('button.close-btn').first().click();
     await expect(dialogs, 'ED2-11: dismissed without sending').toHaveCount(0, { timeout: 15_000 });
-    // Notification -> AhNotificationComponent (disableClose) — its mat-dialog-close x.
+    // Notification -> AhNotificationComponent (disableClose) — its header x.
     await notify.click();
     await expect(dialogs, 'ED2-11: the notification composer opens').toHaveCount(1, { timeout: 20_000 });
-    await dialogs.last().locator('button.close-button[mat-dialog-close]').click();
+    await dialogs.last().locator('button.ahn-close, button.close-button[mat-dialog-close]').first().click();   // × of the redesigned dialog, or of the old one (no hook, so the file still runs on branches without the redesign)
     await expect(dialogs).toHaveCount(0, { timeout: 15_000 });
     // Email -> the Email Campaign Composer (disableClose) — its header cancel.
     await email.click();

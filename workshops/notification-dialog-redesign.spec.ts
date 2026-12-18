@@ -359,7 +359,7 @@ test.describe('Notification dialog — redesign', () => {
     await page.getByTestId('ahn-later-time').fill('10:00');
     await page.getByTestId('ahn-schedule').click();
     await expect(page.getByTestId('ahn-image-error')).toHaveText("The image didn't upload. Try again, or remove it.");
-    await expect(page.locator('.mat-mdc-snack-bar-label')).toContainText("The image didn't upload, so nothing was saved");
+    await expect(page.locator('.mat-mdc-snack-bar-container').last()).toContainText("The image didn't upload, so nothing was saved");
     await dismissMessage(page);
     await page.waitForTimeout(1500);   // give a wrong save time to land
     expect(await savedByTitle(title), 'WND-06: nothing saved or scheduled without the image').toHaveLength(0);
@@ -381,7 +381,7 @@ test.describe('Notification dialog — redesign', () => {
 
     // [NEGATIVE CONTROL] its image cannot be fetched → not sent, the dialog stays, the admin is told.
     await rowNamed(page, 'img broken').getByTestId('ahn-row-send').click();
-    await expect(page.locator('.mat-mdc-snack-bar-label'), 'WND-07: told why')
+    await expect(page.locator('.mat-mdc-snack-bar-container').last(), 'WND-07: told why')
       .toContainText("Couldn't get this notification's image", { timeout: 30_000 });
     await expect(page.getByTestId('ahn-apps'), 'WND-07: the dialog stays open').toBeVisible();
     await dismissMessage(page);

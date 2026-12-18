@@ -757,11 +757,11 @@ test.describe('Workshop dashboard — Communication dialog hands off to the side
     await expect(dialogs, 'WDC-07: dismissed without sending').toHaveCount(1, { timeout: 15_000 });
 
     // Notification → AhNotificationComponent. Opened with disableClose:true, so Escape is inert — use its
-    // mat-dialog-close × button.
+    // header × button.
     await expect(dialog.getByTestId('wdash-comm-send-notification')).toBeEnabled();
     await dialog.getByTestId('wdash-comm-send-notification').click();
     await expect(dialogs, 'WDC-07: the notification composer opens').toHaveCount(2, { timeout: 20_000 });
-    await dialogs.last().locator('button.close-button[mat-dialog-close]').click();
+    await dialogs.last().locator('button.ahn-close, button.close-button[mat-dialog-close]').first().click();   // × of the redesigned dialog, or of the old one (no hook, so the file still runs on branches without the redesign)
     await expect(dialogs).toHaveCount(1, { timeout: 15_000 });
 
     // Email → the Email Campaign Composer (the one WS-14 drives from the side panel). Also disableClose:true;
