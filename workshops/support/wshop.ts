@@ -2416,6 +2416,117 @@ export async function clearAffiliateNewUsers(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------------------------------
+// Workshop dashboard, Top tags → From affiliate (2026-12-18; workshop-dashboard-top-tags-affiliate.spec.ts, WTA-*).
+// Two run-tagged workshops of their OWN (W_DASH and the glance worlds are untouched):
+//   AFF   five enrolled people, one per pivot:
+//           affNew     new_user_data with an affiliate code, still new                → counted
+//           affMoved   new_user_data with the affiliate's profileid + email, moved to existing
+//                      (and a participant metadata row, as a moved person has)        → counted
+//           plainNew   new_user_data, no affiliate map                                → not counted
+//           blankAff   new_user_data, an affiliate map whose code/profileid/email are blank → not counted
+//           meta       participant metadata only, no new_user_data                   → not counted
+//         plus outsider: new_user_data WITH an affiliate code, enrolled NOWHERE              → never counted
+//         → From affiliate 2 of 5 = 40%. affNew and plainNew carry one tag, so Top tags has exactly one row.
+//   NONE  plainNew and meta only, no tags → no From affiliate row (although the outsider's sign-up exists),
+//         and the empty line "No tags on enrolled people yet." with no hint.
+// The affiliate map is the app's own shape (see seedAffiliateNewUsers). Codes have their own ZZ- shape.
+// ---------------------------------------------------------------------------------------------------
+export const wsTopAff = {
+  AFF: `${RUN}_W_aft_aff`,
+  NONE: `${RUN}_W_aft_none`,
+  TAG: { id: `${RUN}_aft_tag`, name: `AFT Tag ${RUN}` },
+  OWNER: { id: `${RUN}_aft_owner`, email: `${RUN}_aft_owner@example.com` },
+};
+export const wsTopAffPeople = {
+  affNew: { id: `${RUN}_aft_affnew`, name: `AFT Aditi Affiliate ${RUN}` },
+  affMoved: { id: `${RUN}_aft_affmoved`, name: `AFT Bhavna Moved ${RUN}` },
+  plainNew: { id: `${RUN}_aft_plainnew`, name: `AFT Charu Plain ${RUN}` },
+  blankAff: { id: `${RUN}_aft_blankaff`, name: `AFT Divya Blank ${RUN}` },
+  meta: { id: `${RUN}_aft_meta`, name: `AFT Esha Meta ${RUN}` },
+  outsider: { id: `${RUN}_aft_outsider`, name: `AFT Farah Outsider ${RUN}` },
+};
+export type TopAffPersonKey = keyof typeof wsTopAffPeople;
+/** Who is enrolled where (the enrolled doc id is `${RUN}_aft_enr_<workshop>_<key>`). */
+export const wsTopAffEnrolled: Record<'AFF' | 'NONE', TopAffPersonKey[]> = {
+  AFF: ['affNew', 'affMoved', 'plainNew', 'blankAff', 'meta'],
+  NONE: ['plainNew', 'meta'],
+};
+export const wsTopAffEnrolledId = (w: 'AFF' | 'NONE', k: TopAffPersonKey) => `${RUN}_aft_enr_${w.toLowerCase()}_${k}`;
+
+/** PRECONDITION writes only: the two workshops, the people, their enrolments and the tag. Removed by clearTopAffWorld. */
+export async function seedTopAffWorld(): Promise<void> {
+  const admin = seed.initAdmin();
+  const db = admin.firestore();
+  const T = admin.firestore.Timestamp;
+  const tag = { testrunid: RUN, _testdata: true };
+  const now = Date.now();
+  const DAY = 24 * 60 * 60 * 1000;
+  const ago = (days: number) => T.fromMillis(now - days * DAY);
+  const at = (d: number) => { const x = new Date(now); x.setDate(x.getDate() + d); x.setHours(9, 0, 0, 0); return T.fromDate(x); };
+  const W = wsTopAff;
+  const P = wsTopAffPeople;
+  const workshop = (id: string, title: string) => db.collection('workshopconfiguration').doc(id).set({
+    docid: id, active: true, workshopcompleted: false, categorybased: false, atcmodel: null, created: ago(20),
+    detailpage: { type: 'workshop', title, shortdescription: 'seeded top tags affiliate', workshopStartDate: at(-5), workshopEndDate: at(10) },
+    challenges: [{
+      type: 'challenge', challengeid: `${RUN}_aft_ch0`, heading: 'AFT Module', subheading: 'One',
+      challenges: [{ type: 'video', challengeid: `${RUN}_aft_ch0_s0`, heading: 'AFT Step One', status: '' }],
+    }],
+    ...tag,
+  });
+  const affiliate = (owner: Record<string, string>) =>
+    ({ how: 'link', from: 'affiliatecode', entryurl: '', workshopid: '', ...owner });
+  const newUser = (k: TopAffPersonKey, extra: Record<string, any>) => db.collection('new_user_data').doc(P[k].id).set({
+    docid: P[k].id, name: P[k].name, email: `${P[k].id}@example.com`, phonenumber: '9999900012', countryCode: '+91',
+    enable: true, created: ago(6), tags: [], ...extra, ...tag,
+  });
+  const meta = (k: TopAffPersonKey) => db.collection('participant metadata').doc(P[k].id).set({
+    docid: P[k].id, profileid: P[k].id, name: P[k].name, email: `${P[k].id}@example.com`, countrycode: '+91', phonenumber: '9000000012', ...tag,
+  });
+  await Promise.all([
+    workshop(W.AFF, `Top Tags Affiliate ${RUN}`),
+    workshop(W.NONE, `Top Tags No Affiliate ${RUN}`),
+    db.collection('newusertags').doc(W.TAG.id).set({ docid: W.TAG.id, type: 'newusersegments', name: W.TAG.name, ...tag }),
+    newUser('affNew', { affiliatecode: 'ZZ-AFTNEW-KQP', affiliate: affiliate({ code: 'ZZ-AFTNEW-KQP' }) }),
+    newUser('affMoved', {
+      movedtoexist: true, affiliatecode: 'ZZ-AFTOWN-RDM',
+      affiliate: affiliate({ code: 'ZZ-AFTOWN-RDM', profileid: W.OWNER.id, email: W.OWNER.email }),
+    }),
+    meta('affMoved'),
+    newUser('plainNew', {}),
+    newUser('blankAff', { affiliate: affiliate({ code: '', profileid: '', email: '  ' }) }),
+    meta('meta'),
+    newUser('outsider', { affiliatecode: 'ZZ-AFTOUT-WNX', affiliate: affiliate({ code: 'ZZ-AFTOUT-WNX' }) }),
+  ]);
+  const enrol = (w: 'AFF' | 'NONE', k: TopAffPersonKey, i: number) => {
+    const id = wsTopAffEnrolledId(w, k);
+    const tagged = w === 'AFF' && (k === 'affNew' || k === 'plainNew');
+    return db.collection('workshop participant enrolled').doc(id).set({
+      docid: id, profileid: P[k].id, status: 'enrollednotstarted',
+      workshopref: db.collection('workshopconfiguration').doc(W[w]),
+      enrollmentdate: ago(5 - i * 0.5), tags: tagged ? [W.TAG.id] : [], ...tag,
+    });
+  };
+  await Promise.all((['AFF', 'NONE'] as const).flatMap(w => wsTopAffEnrolled[w].map((k, i) => enrol(w, k, i))));
+}
+
+/** Remove the Top tags → From affiliate world (teardown only). */
+export async function clearTopAffWorld(): Promise<void> {
+  const db = seed.initAdmin().firestore();
+  const drop = (col: string, id: string) => db.collection(col).doc(id).delete().catch(() => undefined);
+  const P = wsTopAffPeople;
+  await Promise.all([
+    drop('workshopconfiguration', wsTopAff.AFF),
+    drop('workshopconfiguration', wsTopAff.NONE),
+    drop('newusertags', wsTopAff.TAG.id),
+    ...(['AFF', 'NONE'] as const).flatMap(w => wsTopAffEnrolled[w].map(k => drop('workshop participant enrolled', wsTopAffEnrolledId(w, k)))),
+    ...(Object.keys(P) as TopAffPersonKey[]).map(k => drop('new_user_data', P[k].id)),
+    drop('participant metadata', P.affMoved.id),
+    drop('participant metadata', P.meta.id),
+  ]);
+}
+
+// ---------------------------------------------------------------------------------------------------
 // New Users screen (2026-11-12): a tag of this run's own to rename in the Tags dialog, plus one user who
 // carries it and three more tags (so the row shows 3 pills + "+1"). Never the shared seeded segment:
 // campaign-dashboard and workshop-dashboard specs assert that one's name.
