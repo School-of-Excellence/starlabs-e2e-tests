@@ -21,6 +21,9 @@
 //     hands the screen the saved image as a file, the way the screens upload a newly chosen one — before, the link
 //     failed their upload and the image was dropped. An image that cannot be fetched stops the send with a message.
 //     Storage here is the emulator's (CI starts it); the seeded image links are answered by the test itself.
+//   · Editing a saved one: "keep in list" off stays off (it used to turn itself back on), removing its image saves it
+//     with none, Schedule (clock) re-schedules that same one (no copy), and Send now on a scheduled one turns its
+//     schedule off so the 5-minute job cannot send it a second time.
 import { test, expect, Page } from '@playwright/test';
 import { wsAddNames, installWshopStubs, loginAsWshopAdmin } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
@@ -36,7 +39,8 @@ const PNG_1PX = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 const SEED_NAMES = ['list scheduled', 'list missed', 'list sent',
   ...Array.from({ length: 10 }, (_, i) => `list filler ${i + 1}`),
   'act edit me', 'act delete me', 'act send me',
-  'img send me', 'img edit me', 'img broken'];
+  'img send me', 'img edit me', 'img broken',
+  'edit keep off', 'edit reschedule', 'edit scheduled send'];
 // Seeded image links, answered by serveSeedImages(): nothing leaves the machine.
 const IMG_URL = 'https://wnd-images.test/v0/b/test-bucket/o/Notification%20Images%2F2026-01-01T00%3A00%3A00.000Zdot.png?alt=media';
 const BROKEN_IMG_URL = 'https://wnd-images.test/v0/b/test-bucket/o/Notification%20Images%2Fgone.png?alt=media';
@@ -53,6 +57,8 @@ async function seed(): Promise<void> {
       : name === 'list missed' ? { schedule: true, sent: false, scheduledat: new Date(now - 2 * HOUR), profiles: [`${RUN}_nu_a`] }
       : name === 'list sent' ? { schedule: false, sent: true, scheduledat: new Date(now - HOUR), sentat: new Date(now - HOUR) }
       : name === 'img broken' ? { notificationimage: BROKEN_IMG_URL }
+      : name === 'edit keep off' ? { logged: false, notificationimage: IMG_URL }
+      : name === 'edit scheduled send' ? { schedule: true, sent: false, scheduledat: new Date(now + 24 * HOUR), profiles: [`${RUN}_nu_a`] }
       : name.startsWith('img ') ? { notificationimage: IMG_URL }
       : {};
     await col.doc(seedId(name)).set({
@@ -397,5 +403,51 @@ test.describe('Notification dialog — redesign', () => {
     await expect(page.getByTestId('ahn-apps'), 'WND-07: the dialog closes').toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => ((await recordsTitled(`${TAG} img edit me`))[0] as any)?.notificationimage ?? null,
       { message: 'WND-07: sent after Edit with its image', timeout: 30_000 }).toMatch(UPLOADED_IMAGE);
+  });
+
+  test('WND-08 editing a saved one: keep-in-list off stays off, image removed, re-scheduled in place, Send now ends its schedule', async ({ page }) => {
+    await serveSeedImages(page);
+    await openDialog(page);
+
+    // "Keep in list" off is shown off and kept off; removing its image saves it with none.
+    await openSaved(page, `${TAG} edit`);
+    await rowNamed(page, 'edit keep off').getByTestId('ahn-row-edit').click();
+    await expect(page.getByTestId('ahn-edit-banner')).toContainText(`${TAG} edit keep off`);
+    await expect(page.getByTestId('ahn-logged'), 'WND-08: keep-in-list stays off').not.toBeChecked();
+    await page.getByTestId('ahn-image-remove').click();
+    await expect(page.getByTestId('ahn-image-remove')).toHaveCount(0);
+    await page.getByTestId('ahn-save').click();
+    await expect.poll(async () => {
+      const [d] = await savedByTitle(`${TAG} edit keep off`) as any[];
+      return d ? d.notificationimage : 'no such notification';
+    }, { message: 'WND-08: saved without its image', timeout: 30_000 }).toBeNull();
+    const [kept] = await savedByTitle(`${TAG} edit keep off`) as any[];
+    expect(kept.logged, 'WND-08 [NEGATIVE CONTROL] not turned back on').toBe(false);
+    await dismissMessage(page);
+
+    // Schedule (clock) on a saved one re-schedules that same notification: no copy.
+    await openSaved(page, `${TAG} edit`);
+    await rowNamed(page, 'edit reschedule').getByTestId('ahn-row-schedule').click();
+    await page.getByTestId('ahn-later-date').fill(tomorrowText());
+    await page.getByTestId('ahn-later-time').fill('10:00');
+    await page.getByTestId('ahn-schedule').click();
+    await expect.poll(async () => ((await savedByTitle(`${TAG} edit reschedule`))[0] as any)?.schedule ?? null,
+      { message: 'WND-08: re-scheduled', timeout: 30_000 }).toBe(true);
+    const again = await savedByTitle(`${TAG} edit reschedule`) as any[];
+    expect(again, 'WND-08 [NEGATIVE CONTROL] the same one, not a copy').toHaveLength(1);
+    expect(again[0].scheduledat.toDate().getTime()).toBeGreaterThan(Date.now() + 2 * HOUR);
+    await dismissMessage(page);
+
+    // Send now on a scheduled one: sent, and its schedule is off (the 5-minute job will not send it again).
+    await openSaved(page, `${TAG} edit`);
+    await rowNamed(page, 'edit scheduled send').getByTestId('ahn-row-edit').click();
+    await expect(page.getByTestId('ahn-schedule'), 'WND-08: a scheduled one opens on Later').toBeVisible();
+    await page.getByTestId('ahn-when-now').click();
+    await page.getByTestId('ahn-send-now').click();
+    await expect(page.getByTestId('ahn-apps'), 'WND-08: the dialog closes').toHaveCount(0, { timeout: 30_000 });
+    await expect.poll(async () => (await recordsTitled(`${TAG} edit scheduled send`)).length,
+      { message: 'WND-08: sent now', timeout: 30_000 }).toBe(1);
+    await expect.poll(async () => ((await savedByTitle(`${TAG} edit scheduled send`))[0] as any)?.schedule,
+      { message: 'WND-08: its schedule is off', timeout: 30_000 }).toBe(false);
   });
 });
