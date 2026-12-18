@@ -21,3 +21,12 @@ No behaviour of the pulled code is driven by a case yet. Not run before the push
 ## Next
 Behavioural cases: an OPPORTUNITY world for JCH/JCD (counts, drills, Status filter = Active gives the old total); a hero
 arena with one eligible sub-event request for the approve pop-up; the finance pills (needs financialstatus on the ladder world).
+
+## First CI run (2026-12-18, run 50240938311): events failed 3, journey and queue green
+- **ECTA-02:** the hero event message is a required field, so the valid Submit was refused ("Fill all Values"). ECTA-02 now
+  types one and checks it was written; that drives `ecta-heroeventmessage`, so ECTA-ADDR1 was removed.
+- **EVT-02:** an event with products must have exactly one Hero Event, else Save alerts and writes nothing. EVT-02 ticks
+  `ued-product-hero` on its only sub-event.
+- **EPC-02:** a real bug in the pulled approve. For a participant with no earlier request the app built the request with
+  `productRef` (capital R) and no `profileid`, so the batch had undefined fields and Firestore refused it: nobody in
+  "Not requested" could be approved. Fixed in the app (charan-release); the case is unchanged.

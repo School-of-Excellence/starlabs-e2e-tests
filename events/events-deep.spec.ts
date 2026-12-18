@@ -253,6 +253,10 @@ test.describe('Events DEEP — create-event dialog (EVT-02)', () => {
     await page.getByRole('option', { name: evtEligibility.journey }).click();
     await page.keyboard.press('Escape');
 
+    // Since the Surya pull of 2026-12-18 an event with products needs exactly one marked Hero Event, else Save
+    // alerts "hero event is required" and writes nothing. The only sub-event is the hero.
+    await page.getByTestId('ued-product-hero').last().locator('input[type="checkbox"]').check();
+
     // Submit. saveEventDetail batch-sets event collection + arena events, then closes the dialog and
     // shows an "Event Updated Successfully" snackbar.
     await dialog.getByRole('button', { name: /Create Event Data/i }).click();
