@@ -44,11 +44,12 @@ async function openDialog(page: Page): Promise<void> {
   await expect(page.getByTestId('ahn-apps'), 'the Notification dialog opens').toBeVisible({ timeout: 30_000 });
 }
 
-/** The three app checkboxes' inputs (literal hook ids: the readiness scanner skips built ones). */
+/** The three app checkboxes (the hook is on the checkbox laid over each app card since the 2026-12-18 redesign;
+ *  literal hook ids: the readiness scanner skips built ones). */
 const boxes = (page: Page) => ({
-  breakthroughs: page.getByTestId('ahn-app-breakthroughs').locator('input'),
-  eiflix: page.getByTestId('ahn-app-eiflix').locator('input'),
-  solarvoice: page.getByTestId('ahn-app-solarvoice').locator('input'),
+  breakthroughs: page.getByTestId('ahn-app-breakthroughs'),
+  eiflix: page.getByTestId('ahn-app-eiflix'),
+  solarvoice: page.getByTestId('ahn-app-solarvoice'),
 });
 const box = (page: Page, app: 'breakthroughs' | 'eiflix' | 'solarvoice') => boxes(page)[app];
 
@@ -80,7 +81,7 @@ test.describe('Notification dialog — apps as checkboxes', () => {
   test('WNA-01 three boxes, Breakthroughs by default, none ticked is refused, two apps are stored joined', async ({ page }) => {
     await openDialog(page);
     // [NEGATIVE CONTROL] no "All" any more: exactly the three apps.
-    await expect(page.getByTestId('ahn-apps').locator('mat-checkbox'), 'WNA-01: three apps, no All')
+    await expect(page.getByTestId('ahn-apps').locator('.ahn-app-name'), 'WNA-01: three apps, no All')
       .toHaveText(['Breakthroughs', 'EiFlix', 'Solar Voice']);
     await expect(box(page, 'breakthroughs'), 'WNA-01: Breakthroughs ticked by default').toBeChecked();
     await expect(box(page, 'eiflix')).not.toBeChecked();

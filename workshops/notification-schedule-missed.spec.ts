@@ -7,7 +7,7 @@
 //
 // THE RULE UNDER TEST
 //   · The cloud function sends a scheduled notification at the first run after its time and catches up to 30 minutes
-//     late; anything later stays unsent. The table marks a row "Missed — was due …" when it is still scheduled, not
+//     late; anything later stays unsent. The Saved tab marks a row "Missed · was due …" when it is still scheduled, not
 //     sent, and more than 30 minutes past its time. The job itself (onSchedule) does not run in the emulator; it has
 //     its own unit test in the cloud function repo.
 import { test, expect, Page } from '@playwright/test';
@@ -17,7 +17,6 @@ import { db } from '../queue/support/firestore-admin';
 
 const RUN = process.env.WSHOP_RUNID || 'wshop';
 const USERS_ROW = 'table.users-table tr.mat-mdc-row, table.users-table tr[mat-row]';
-const SAVED_ROW = 'mat-dialog-container tr.mat-mdc-row, mat-dialog-container tr[mat-row]';
 const TAG = `WNS ${RUN}`;   // every seeded title starts with this, so the table filter shows exactly these rows
 const HOUR = 60 * 60 * 1000;
 
@@ -73,15 +72,15 @@ test.describe('Notification dialog — missed scheduled notifications', () => {
 
   test('WNS-01 only a scheduled, unsent row more than 30 minutes overdue is marked Missed', async ({ page }) => {
     await openDialog(page);
+    await page.getByTestId('ahn-tab-saved').click();   // the saved list is its own tab since the 2026-12-18 redesign
     const filter = page.getByTestId('ahn-table-filter');
     await filter.fill(TAG);
-    await filter.press('End');   // the table filters on keyup
-    const rows = page.locator(SAVED_ROW);
+    const rows = page.getByTestId('ahn-saved-row');
     await expect(rows, 'WNS-01: the five seeded rows').toHaveCount(5, { timeout: 30_000 });
 
     const overdue = rows.filter({ hasText: `${TAG} overdue` });
     await expect(overdue.getByTestId('ahn-schedule-missed'), 'WNS-01: 2 h overdue is marked')
-      .toHaveText(/^Missed — was due \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M$/);
+      .toHaveText(/^Missed\s*was due \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M$/);
 
     // [NEGATIVE CONTROL] the job can still send it (10 min), it is not due yet, it was sent, or it was turned off.
     for (const name of ['recent', 'future', 'sent', 'off']) {
