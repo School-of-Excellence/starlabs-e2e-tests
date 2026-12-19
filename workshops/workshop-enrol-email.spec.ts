@@ -30,6 +30,10 @@
 //   WEE-02  [NEGATIVE] no template chosen, the OLD subject/description/live-call text still stored on the workshop →
 //           no row; the trigger says why ("no email template chosen").
 //   WEE-03  [NEGATIVE] the chosen template was edited and not validated again → no row; the trigger says why.
+//   WEE-04  the sender follows the template's Postmark server (operator 2026-12-19): a template on the EiFlix
+//           Workshop server (POSTMARK_STARLABS_V6) → the row's From is eiflix@antanoharini.com. WEE-01 is the
+//           negative control (template on another server → starlabs@excellenceinstallation.com). Skipped on its own
+//           when the CF checkout predates the change (no WORKSHOP_EMAIL_FROM_BY_SERVER in workshop.js).
 //
 // Hooks — prefixes: `ws` (workshop-settingsv2: ws-mail-*), `wd` (workshop-dashboard: wd-manualenroll-5),
 // `enr` (enroll dialog: enr-*). All long-landed; no new app hook.
@@ -39,6 +43,7 @@
 //                                         title, no Slack channel, the old mailTemplate texts
 //   email templates/{WEE_READY}           active, approved, validated — {{name}} {{workshop}} {{workshop_link}} {{signoff}}
 //   email templates/{WEE_EDITED}          the same, but templatevalidated false (edited after approval)
+//   email templates/{WEE_EIFLIX}          the same as READY, but on the EiFlix Workshop server (POSTMARK_STARLABS_V6)
 //   profile_data/{p2}.deliveryonhold      true for this file (the value before is put back)
 import { test, expect, Page, Locator } from '@playwright/test';
 import * as fs from 'fs';
@@ -56,8 +61,9 @@ const TITLE = `Enrol Email Workshop ${RUN}`;
 const P2 = wsProfileIds.p2;
 const OLD_MAIL = { subject: 'Old enrolment subject', description: 'Old enrolment description', liveCallText: 'Old live call text' };
 const SIGNOFF = 'Team WEE';
-const TPL = { ready: `${RUN}_wee_ready`, edited: `${RUN}_wee_edited` };
-const TPL_NAME = { ready: `WEE Ready Welcome ${RUN}`, edited: `WEE Edited Welcome ${RUN}` };
+const TPL = { ready: `${RUN}_wee_ready`, edited: `${RUN}_wee_edited`, eiflix: `${RUN}_wee_eiflix` };
+const TPL_NAME = { ready: `WEE Ready Welcome ${RUN}`, edited: `WEE Edited Welcome ${RUN}`, eiflix: `WEE EiFlix Welcome ${RUN}` };
+const FROM = { starlabs: 'starlabs@excellenceinstallation.com', eiflix: 'eiflix@antanoharini.com' };
 const TEMPLATE_BASE = {
   templatemodel: ['name', 'workshop', 'workshop_link', 'signoff'],
   subject: 'Welcome to {{workshop}}',
@@ -76,6 +82,11 @@ const CF_ROOT = process.env.CF_PATH ? path.resolve(process.env.CF_PATH) : path.r
 const WORKSHOP_JS = path.join(CF_ROOT, 'functions', 'components', 'workshop.js');
 const CF_HAS_CHANGE = (() => {
   try { return /exports\.queueEnrolmentEmail\s*=/.test(fs.readFileSync(WORKSHOP_JS, 'utf8')); } catch { return false; }
+})();
+
+/** WEE-04 needs the sender-by-server change (2026-12-19) in the checkout. */
+const CF_PICKS_SENDER = (() => {
+  try { return /WORKSHOP_EMAIL_FROM_BY_SERVER/.test(fs.readFileSync(WORKSHOP_JS, 'utf8')); } catch { return false; }
 })();
 
 type Cf = { workshop: any; adminDb: any; posts: { url: string; body: any }[] };
@@ -137,6 +148,7 @@ async function seedWorld(): Promise<void> {
   });
   await fsdb().collection('email templates').doc(TPL.ready).set({ ...TEMPLATE_BASE, templatename: TPL_NAME.ready, docid: TPL.ready });
   await fsdb().collection('email templates').doc(TPL.edited).set({ ...TEMPLATE_BASE, templatename: TPL_NAME.edited, docid: TPL.edited, templatevalidated: false });
+  await fsdb().collection('email templates').doc(TPL.eiflix).set({ ...TEMPLATE_BASE, templatename: TPL_NAME.eiflix, docid: TPL.eiflix, servername: 'POSTMARK_STARLABS_V6' });
   const p2 = (await fsdb().collection('profile_data').doc(P2).get()).data() || {};
   p2HoldBefore = p2.deliveryonhold;
   await fsdb().collection('profile_data').doc(P2).set({ deliveryonhold: true }, { merge: true });
@@ -277,7 +289,7 @@ test.describe('Enrolment email = the template chosen in Settings (UI → trigger
     expect(row, 'WEE-01: the chosen template, to the person, queued for the sender').toMatchObject({
       docid: row.id, type: 'workshopenrolled', status: 'send', broadcastname: 'Workshop Enrolled', createdby: 'automated',
       variableoption: 'automated', templatedocid: TPL.ready, templateid: 'wee-welcome', postmarktemplateid: 4242,
-      servername: 'starlabs', subject: TEMPLATE_BASE.subject, body: TEMPLATE_BASE.htmlbody,
+      servername: 'starlabs', from: FROM.starlabs, subject: TEMPLATE_BASE.subject, body: TEMPLATE_BASE.htmlbody,
       emailid: [profile.email], emailmap: [{ [profile.email]: P2 }], profileid: [P2], sent: [],
       metadata: { workshopid: W, enrolledid: enrolledId },
     });
@@ -310,6 +322,20 @@ test.describe('Enrolment email = the template chosen in Settings (UI → trigger
 
     expect(await archiveRows(enrolledId), 'WEE-03: no email row').toHaveLength(0);
     expect(lines.join('\n'), 'WEE-03: the trigger says why').toContain('Email template is not active, approved and validated.');
+    expect(cf!.posts).toEqual([]);
+  });
+
+  test('WEE-04 a template on the EiFlix Workshop server is sent from eiflix@antanoharini.com', async ({ page }) => {
+    test.skip(!CF_PICKS_SENDER, `the cloud-function checkout (${CF_ROOT}) predates the sender-by-server change`);
+    await setMail({ templateid: TPL.eiflix, emailData: MAPPING });
+    const enrolledId = await enrolP2InUi(page);
+    await runTrigger(enrolledId);
+
+    const rows = await archiveRows(enrolledId);
+    expect(rows, 'WEE-04: exactly one email row').toHaveLength(1);
+    expect(rows[0], 'WEE-04: the EiFlix template, from the EiFlix sender').toMatchObject({
+      templatedocid: TPL.eiflix, servername: 'POSTMARK_STARLABS_V6', from: FROM.eiflix, type: 'workshopenrolled',
+    });
     expect(cf!.posts).toEqual([]);
   });
 });
