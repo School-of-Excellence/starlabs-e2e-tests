@@ -113,6 +113,24 @@ export const cmcSetWorkshop = (date: string, category: string, key: string, work
 /** Another admin, behind the open page's back. */
 export const cmcSetBehind = (date: string, category: string, messages: CmcMessage[]): Promise<unknown> =>
   db().collection(COL).doc(cmcId(date, category)).set({ date, category, messages, testrunid: RUN, _testdata: true }, { merge: true });
+/** Another admin takes a category out of the list. */
+export async function cmcRemoveCategoryBehind(id: string): Promise<void> {
+  const ref = db().collection('classify').doc(DOC);
+  await ref.update({ categories: (await ref.get()).data().categories.filter((c: any) => c.id !== id) });
+}
+/** Three workshops with one title: two start dates and an evergreen one. Seed before the screen opens (it reads the list once). */
+export const cmcTwin = { title: `CMC Twin ${RUN}`, NEW: `${RUN}_cmc_twin_new`, OLD: `${RUN}_cmc_twin_old`, EVER: `${RUN}_cmc_twin_ever` };
+export async function seedCmcTwins(): Promise<void> {
+  const put = (id: string, page: Record<string, any>, more = {}) =>
+    db().collection('workshopconfiguration').doc(id).set({ docid: id, active: false, detailpage: { title: cmcTwin.title, ...page }, challenges: [], testrunid: RUN, _testdata: true, ...more });
+  await Promise.all([                                                                // noon: the same day in every time zone CI may have
+    put(cmcTwin.OLD, { workshopStartDate: new Date('2026-01-05T12:00:00Z') }),
+    put(cmcTwin.NEW, { workshopStartDate: new Date('2026-03-09T12:00:00Z') }),
+    put(cmcTwin.EVER, {}, { evergreenWorkshop: true }),
+  ]);
+}
+export const clearCmcTwins = (): Promise<unknown> =>
+  Promise.all([cmcTwin.NEW, cmcTwin.OLD, cmcTwin.EVER].map(id => db().collection('workshopconfiguration').doc(id).delete()));
 export async function cmcAddCategoryBehind(row: Record<string, any>): Promise<void> {
   const ref = db().collection('classify').doc(DOC);
   await ref.update({ categories: [...((await ref.get()).data().categories), row] });

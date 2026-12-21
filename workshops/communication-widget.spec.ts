@@ -14,12 +14,18 @@
 //   CMW-06  It is moved by its title and can't be pulled out of the window.
 //   CMW-07  The filters: a workshop, a category, both; the small button counts what is shown; they stay for the next day, where
 //           nothing matching is not "nothing saved"; Show all clears them. Escape in a list closes only the list.
+//   CMW-08  The menu item again, while it is open and small on another day → the same one widget, full size, on today. Signing
+//           out takes it away; the next person on the same page, who is not in the list, has no menu item.
+//   CMW-09  The browser refuses to copy → it says so and never "Copied".
+//   CMW-10  Left open over midnight: yesterday is no longer called Today; the menu item opens the new day.
 //
 // Hooks: `cmw` (communication-calendar/communication-widget), `app` (app.component.html: the gear and the menu item); `ahn`
 // and `new` only to open the Send a notification dialog. A file of its own: the hub-ahead guard skips it on app branches
 // without the widget.
 import { test, expect, Page, Locator } from '@playwright/test';
-import { installWshopStubs, loginAsWshopAdmin, loginAsWshopMover, resetWorkshopAdminLists, setWorkshopCommunicationList, wsAddNames, wsIds, wsProfileIds } from './support/wshop';
+import {
+  PASSWORD, installWshopStubs, loginAsWshopAdmin, loginAsWshopMover, resetWorkshopAdminLists, setWorkshopCommunicationList, wsActors, wsAddNames, wsIds, wsProfileIds,
+} from './support/wshop';
 import { clearCmc, cmcBlockBehind, cmcBlocks, cmcCat, cmcMsg, cmcNear, cmcWs, seedCmc } from './support/communication-calendar';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 
@@ -268,5 +274,70 @@ test.describe('Communication widget (app bar)', () => {
     await expect(page.getByTestId('cmw-text')).toHaveText([T.TOMORROW]);
     await expect(workshop.getByTestId('cpk-open')).toHaveText('All workshops');
     await expect(category.getByTestId('cpk-open')).toHaveText('All categories');
+  });
+
+  test('CMW-08 There is only one; signing out takes it and the menu item away', async ({ page }) => {
+    const gear = page.getByTestId('app-user-menu'), menuItem = page.getByTestId('app-communication'), logout = page.getByRole('menuitem', { name: 'Logout' });
+    await seedToday(page);
+    await resetWorkshopAdminLists();
+    await loginAsWshopAdmin(page);
+    await openWidget(page);
+    await page.getByTestId('cmw-next').click();
+    await expect(page.getByTestId('cmw-day')).toHaveText(dayText(cmcNear(TODAY, 1)));
+    await page.getByTestId('cmw-small').click();
+    await gear.click();
+    await menuItem.click();
+    await expect(page.getByTestId('cmw-day'), 'CMW-08: one widget, back on today').toHaveText(dayText(TODAY));
+    await expect(page.getByTestId('cmw-panel')).toBeVisible();
+    await expect(page.getByTestId('cmw-pill')).toHaveCount(0);
+
+    await page.getByTestId('cmw-small').click();                                            // off the menu and the question
+    await gear.click();
+    await logout.click();
+    await page.getByTestId('dbc-onconfirm').click();
+    await page.waitForURL('**/login**', { timeout: 60_000 });
+    await expect(page.getByTestId('cmw-panel'), 'CMW-08: gone with the person').toHaveCount(0);
+    await expect(page.getByTestId('cmw-pill')).toHaveCount(0);
+
+    // The next person, without a reload in between.
+    await page.locator('input[type="email"], input[formcontrolname="email"]').first().fill(wsActors.mover);
+    await page.locator('input[type="password"], input[formcontrolname="password"]').first().fill(PASSWORD);
+    await page.getByRole('button', { name: /login/i }).click();
+    await page.waitForURL(u => !u.pathname.includes('/login'), { timeout: 60_000 });
+    await gear.click();
+    await expect(page.getByRole('menuitem', { name: wsActors.mover })).toBeVisible({ timeout: 30_000 });
+    await expect(menuItem, 'CMW-08: not in the list → no item').toHaveCount(0);
+  });
+
+  test('CMW-09 A copy the browser refuses is said, and never "Copied"', async ({ page }) => {
+    await seedToday(page);
+    await loginAsWshopAdmin(page);
+    await openWidget(page);
+    await page.evaluate(() => { document.execCommand = () => false; });
+    const button = item(page, cmcCat.W.name).getByTestId('cmw-copy-text');
+    await button.click();
+    await expect(page.getByText('Could not copy. Select the text and copy it yourself.')).toBeVisible();
+    await expect(button).toHaveText(/^\s*Copy\s*$/);
+  });
+
+  test('CMW-10 Left open over midnight', async ({ page }) => {
+    await page.clock.install();                                                               // the real time, flowing (as WDG-09)
+    await seedToday(page);
+    await loginAsWshopAdmin(page);
+    await openWidget(page);
+    await expect(page.getByTestId('cmw-today-tag')).toBeVisible();
+    await expect(page.getByTestId('cmw-today')).toHaveCount(0);
+    await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 86_400_000);       // the page only; the seeds stay on the real day
+    await page.getByTestId('cmw-small').click();
+    await page.getByTestId('cmw-pill').click();
+    await expect(page.getByTestId('cmw-day'), 'CMW-10: it does not jump by itself').toHaveText(dayText(TODAY));
+    await expect(page.getByTestId('cmw-today-tag'), 'CMW-10: but this is not today any more').toHaveCount(0);
+    await expect(page.getByTestId('cmw-today')).toBeVisible();
+    await page.getByTestId('cmw-small').click();
+    await page.getByTestId('app-user-menu').click();
+    await page.getByTestId('app-communication').click();
+    await expect(page.getByTestId('cmw-day')).toHaveText(dayText(cmcNear(TODAY, 1)));
+    await expect(page.getByTestId('cmw-text'), 'CMW-10: the new day\'s message').toHaveText([T.TOMORROW], { timeout: 30_000 });
+    await expect(page.getByTestId('cmw-today-tag')).toBeVisible();
   });
 });

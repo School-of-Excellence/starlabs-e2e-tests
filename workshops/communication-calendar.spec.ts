@@ -34,14 +34,23 @@
 //   CMC-14  The workshop filter: the month lists only that workshop's blocks ("No workshop": only those without one); View
 //           starts with them and "Show N more" has the rest; Edit has the whole day; a new block starts with that workshop.
 //   CMC-15  The workshops can't be read → the dropdown says so with Try again; days can still be written.
+//   CMC-16  The database rules refuse a change (production, 2026-12-21: new blocks yes, changes no) → it says that, not "try
+//           again"; nothing typed is lost and it saves once the rules allow it. The same for the categories.
+//   CMC-17  Three workshops with one title: newest first, told apart by the start date; chosen with the keys; taken off
+//           again. NEGATIVE CONTROL: the day's other blocks are not written.
+//   CMC-18  On a phone: a dot per block, nothing wider than the screen, and a block can be written with its workshop.
+//   CMC-19  Someone without access is told so and does not get the screen.
+//   CMC-20  A category someone removed while the day is open: a new block of it is refused, not stored without a category.
+//   CMC-21  Typing before the day's own read is back: the late answer does not replace what was typed.
 //
 // Hooks: `cpk` is the dropdown itself (communication-picker), found through the hook of the field it stands in.
 // Hooks: prefix `cmc` (communication-calendar.component.html) — all new with this screen, so the hub-ahead guard
 // (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
 import { test, expect, Page, Locator, Route } from '@playwright/test';
-import { installWshopStubs, loginAsWshopAdmin, wsIds } from './support/wshop';
+import { installWshopStubs, loginAsWshopAdmin, loginAsWshopParticipant, wsIds } from './support/wshop';
+import { withClientRule } from './support/firestore-rules';
 import {
-  cmcAddCategoryBehind, cmcBlockBehind, cmcBlocks, cmcCat, cmcCategories, cmcDay, cmcDayNo, cmcKey, cmcMsg, cmcSetBehind, cmcSetWorkshop, cmcText, cmcWs, clearCmc, seedCmc,
+  cmcAddCategoryBehind, cmcBlockBehind, cmcBlocks, cmcCat, cmcCategories, cmcDay, cmcDayNo, cmcKey, cmcMsg, cmcRemoveCategoryBehind, cmcSetBehind, cmcSetWorkshop, cmcText, cmcTwin, cmcWs, clearCmc, clearCmcTwins, seedCmc, seedCmcTwins,
 } from './support/communication-calendar';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 
@@ -584,6 +593,159 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     }
     await page.getByTestId('cpk-retry').click();
     await expect(page.getByTestId('cpk-option').filter({ has: page.getByText(cmcWs.ACTIVE, { exact: true }) })).toHaveCount(1, { timeout: 60_000 });
+  });
+
+  test('CMC-16 The database rules refuse a change: it says so, nothing typed is lost', async ({ page }) => {
+    const refused = page.getByText('Not saved. The database rules do not allow this change.');
+    expected = [/could not save the (day|categories)/, /insufficient permissions/i];
+    await open(page);
+    const day = D('ONE');
+    const box = section(page, cmcCat.W.name).getByTestId('cmc-message');
+    const was = await cmcDay(day);
+    await withClientRule('workshopcommunicationcalendar', 'read, create', async () => {
+      await openDay(page, D('EMPTY'));
+      await addButton(page, cmcCat.N.name).click();
+      await section(page, cmcCat.N.name).getByTestId('cmc-message').fill('A new one');
+      await save(page);                                                              // why nobody noticed at first: this works
+      expect((await cmcDay(D('EMPTY')))[cmcCat.N.id].data.messages).toEqual([cmcMsg('A new one')]);
+
+      await openDay(page, day);
+      await box.fill('Changed');
+      await page.getByTestId('cmc-save').click();
+      await expect(refused).toBeVisible({ timeout: 30_000 });
+      await expect(box, 'CMC-16: the typed text stays').toHaveValue('Changed');
+      await expect(page.getByTestId('cmc-save'), 'CMC-16: it can be saved again').toBeEnabled();
+      expect(await cmcDay(day), 'CMC-16: nothing was written').toEqual(was);
+    });
+    await save(page);
+    expect((await cmcDay(day))[cmcCat.W.id].data.messages, 'CMC-16: allowed → the same dialog saves').toEqual([cmcMsg('Changed')]);
+    await expect(refused, 'CMC-16: "Saved" took its place').toHaveCount(0);
+
+    const list = await cmcCategories();
+    await withClientRule('classify', 'read', async () => {
+      await page.getByTestId('cmc-categories').click();
+      await page.getByTestId('cmc-cat-name').first().fill('CMC Not Allowed');
+      await page.getByTestId('cmc-cats-save').click();
+      await expect(refused).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId('cmc-cat-name').first(), 'CMC-16: the typed name stays').toHaveValue('CMC Not Allowed');
+    });
+    expect(await cmcCategories(), 'CMC-16: the list is as it was').toEqual(list);
+    await page.getByTestId('cmc-cats-cancel').click();
+    await expect(cell(page, D('FULL')).getByTestId('cmc-day-item').first(), 'CMC-16: and so is the calendar').toContainText(cmcCat.N.name);
+  });
+
+  test('CMC-17 One title three times: told apart by the date, chosen with the keys, taken off again', async ({ page }) => {
+    try {
+      await seedCmcTwins();
+      await open(page);
+      const day = D('REPEAT');
+      const was = await cmcBlocks(day);
+      const field = section(page, cmcCat.W.name).nth(0).getByTestId('cmc-workshop');   // the morning one
+      const rows = page.getByTestId('cpk-option');
+      await openDay(page, day);
+      await field.getByTestId('cpk-open').click();
+      await page.getByTestId('cpk-search').fill('twin cmc');
+      await expect(rows, 'CMC-17: newest first').toHaveText([/9 Mar/, /5 Jan/, /Evergreen/], { timeout: 60_000 });
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('cpk-panel')).toHaveCount(0);
+      await expect(field.getByTestId('cpk-open'), 'CMC-17: back on the button').toBeFocused();
+      await expect(field.getByTestId('cpk-open')).toHaveText(cmcTwin.title);
+      await save(page);
+      let now = await cmcBlocks(day);
+      expect([now[0].data.time, now[0].data.workshopid], 'CMC-17: the second of the three').toEqual(['09:30', cmcTwin.OLD]);
+      expect(now.slice(1).map(b => b.at), 'CMC-17: the other blocks were not written').toEqual(was.slice(1).map(b => b.at));
+
+      await openDay(page, day);
+      await field.getByTestId('cpk-open').click();
+      await expect(rows.and(page.locator('[aria-selected="true"]')), 'CMC-17: it opens on the chosen one').toContainText('5 Jan');
+      await rows.filter({ has: page.getByText('No workshop', { exact: true }) }).click();
+      await save(page);
+      now = await cmcBlocks(day);
+      expect([now[0].data.workshopid, now[0].data.messages], 'CMC-17: only the workshop is gone').toEqual(['', [cmcMsg(cmcText.AM)]]);
+      await expect(cell(page, day).getByTestId('cmc-day-workshop')).toHaveCount(0);
+    } finally {
+      await clearCmcTwins();
+    }
+  });
+
+  test('CMC-18 On a phone: dots in the month, nothing wider than the screen, a block can be written', async ({ page }) => {
+    await open(page);
+    await page.setViewportSize({ width: 375, height: 760 });
+    const tooWide = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    const inside = async (what: Locator) => { const b = (await what.boundingBox())!; return b.x >= 0 && b.x + b.width <= 375; };
+    const full = cell(page, D('FULL'));
+    await expect(full.locator('.cmc-dot').first()).toBeVisible();
+    await expect(full.locator('.cmc-dot'), 'CMC-18: one dot per block').toHaveCount(4);
+    await expect(full.getByTestId('cmc-day-item').first()).toBeHidden();
+    await expect.poll(tooWide, { message: 'CMC-18: the month fits' }).toBeLessThanOrEqual(0);
+
+    await openDay(page, D('ONE'));
+    const w = section(page, cmcCat.W.name);
+    const field = w.getByTestId('cmc-workshop');
+    for (const part of [field, w.getByTestId('cmc-time'), w.getByTestId('cmc-message'), w.getByTestId('cmc-notes'), page.getByTestId('cmc-save')]) {
+      await expect.poll(() => inside(part), { message: 'CMC-18: the whole field is on the screen' }).toBe(true);
+    }
+    await pick(page, field, cmcWs.ACTIVE);
+    await w.getByTestId('cmc-message').fill('From the phone');
+    await save(page);
+    expect((await cmcDay(D('ONE')))[cmcCat.W.id].data).toMatchObject({ workshopid: wsIds.W_ACTIVE, messages: [cmcMsg('From the phone')] });
+    await expect.poll(tooWide).toBeLessThanOrEqual(0);
+  });
+
+  test('CMC-19 Someone without access does not get the screen', async ({ page }) => {
+    await loginAsWshopParticipant(page);
+    await page.goto('/communicationcalendar', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText("You don't have permission to access: Communication Calendar")).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByTestId('cmc-page')).toHaveCount(0);
+  });
+
+  test('CMC-20 A category removed meanwhile: a new block of it is refused', async ({ page }) => {
+    await open(page);
+    const day = D('EMPTY');
+    await openDay(page, day);
+    await cmcRemoveCategoryBehind(cmcCat.C.id);
+    await addButton(page, cmcCat.C.name).click();
+    await page.getByTestId('cmc-message').fill('For the group');
+    await page.getByTestId('cmc-save').click();
+    await expect(page.getByText('Not saved. Someone else changed this day.')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('cmc-message'), 'CMC-20: the typed text stays').toHaveValue('For the group');
+    expect(await cmcDay(day), 'CMC-20: nothing was written').toEqual({});
+    await expect(addButton(page, cmcCat.C.name), 'CMC-20: it is no longer offered').toHaveCount(0, { timeout: 30_000 });
+    await page.getByTestId('cmc-section-remove').click();
+    await addButton(page, cmcCat.W.name).click();
+    await page.getByTestId('cmc-message').fill('For Wati');
+    await save(page);
+    expect(Object.keys(await cmcDay(day)), 'CMC-20: another category saves').toEqual([cmcCat.W.id]);
+  });
+
+  test('CMC-21 Typing before the day is read again: the late answer does not replace it', async ({ page }) => {
+    await open(page);
+    const day = D('ONE');
+    let held = 0;
+    let letGo!: () => void;
+    const gate = new Promise<void>(r => { letGo = r; });
+    const pattern = '**/google.firestore.v1.Firestore/Listen/channel**';
+    const hold = async (route: Route) => {                                            // the month's read names only its first and last day
+      if (route.request().method() === 'POST' && (route.request().postData() || '').includes(day)) { held++; await gate; }
+      return route.fallback().catch(() => undefined);
+    };
+    await page.route(pattern, hold);
+    const box = section(page, cmcCat.W.name).getByTestId('cmc-message');
+    try {
+      await openDay(page, day);
+      await expect.poll(() => held, { timeout: 30_000 }).toBeGreaterThan(0);
+      await box.fill('Mine');
+      await cmcSetBehind(day, cmcCat.W.id, [cmcMsg('Theirs')]);
+    } finally {
+      letGo();
+    }
+    await page.getByTestId('cmc-save').click();
+    await expect(page.getByText('Not saved. Someone else changed this day.')).toBeVisible({ timeout: 30_000 });
+    await expect(cell(page, day), 'the month was read after the held answer').toContainText('Theirs', { timeout: 60_000 });
+    await expect(box, 'CMC-21: what was typed is still there').toHaveValue('Mine');
+    expect((await cmcDay(day))[cmcCat.W.id].data.messages, 'CMC-21: and theirs is not overwritten').toEqual([cmcMsg('Theirs')]);
+    await page.unroute(pattern, hold);
   });
 
   test('CMC-08 The month can\'t be read: it says so, the days are off, Try again recovers', async ({ page }) => {
