@@ -1,7 +1,7 @@
 // communication-calendar.spec.ts — StarLabs "Communication Calendar" (/communicationcalendar, starlabs-angular 2026-12-21;
 // plan specs/plans/2026-12-21-communication-calendar.md, approved mockup specs/journals/2026-12-21-communication-calendar/).
 // A month calendar that STORES messages per day and category (nothing is sent): workshopcommunicationcalendar, one doc per
-// day + category { date, category: <id>, messages[] }; the categories are classify/communicationcategories [{ id, name }].
+// day + category { date, category: <id>, messages: [{ title, text }] }; the categories are classify/communicationcategories [{ id, name }].
 //
 //   CMC-01  The month: a day lists its categories in LIST order (not write order) with the first line of the first
 //           message, a count when there is more than one, "+1 more" past three; a category that is gone reads "Removed
@@ -18,13 +18,16 @@
 //   CMC-07  First run (no categories doc): Notification, Wati, Email; opening writes nothing, the first saved day stores the
 //           list with its ids.
 //   CMC-08  The month can't be read → "Could not load the calendar", days switched off; Try again recovers.
+//   CMC-09  A message's name: "Message 1" is a field — click, type your own words, saved with the message (the text is not
+//           touched) and there when the day is opened again. Left blank → "Message N" and no name stored; a name alone is
+//           kept. NEGATIVE CONTROL: clicking into a name and leaving it is nothing to save.
 //
 // Hooks: prefix `cmc` (communication-calendar.component.html) — all new with this screen, so the hub-ahead guard
 // (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
 import { test, expect, Page, Locator, Route } from '@playwright/test';
 import { installWshopStubs, loginAsWshopAdmin } from './support/wshop';
 import {
-  cmcAddCategoryBehind, cmcCat, cmcCategories, cmcDay, cmcDayNo, cmcId, cmcKey, cmcSetBehind, cmcText, clearCmc, seedCmc,
+  cmcAddCategoryBehind, cmcCat, cmcCategories, cmcDay, cmcDayNo, cmcId, cmcKey, cmcMsg, cmcSetBehind, cmcText, clearCmc, seedCmc,
 } from './support/communication-calendar';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 
@@ -131,9 +134,9 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     const stored = await cmcDay(day);
     expect(Object.keys(stored).sort(), 'CMC-02: one doc per category').toEqual([cmcCat.E.id, cmcCat.N.id].sort());
     const { createdat, updatedat, ...doc } = stored[cmcCat.N.id].data;
-    expect(doc).toEqual({ id: cmcId(day, cmcCat.N.id), date: day, category: cmcCat.N.id, messages: ['First one', 'Second\nwith two lines'] });
+    expect(doc).toEqual({ id: cmcId(day, cmcCat.N.id), date: day, category: cmcCat.N.id, messages: [cmcMsg('First one'), cmcMsg('Second\nwith two lines')] });
     expect(isTs(createdat) && isTs(updatedat), 'CMC-02: both times are set').toBe(true);
-    expect(stored[cmcCat.E.id].data.messages).toEqual(['Subject: hello']);
+    expect(stored[cmcCat.E.id].data.messages).toEqual([cmcMsg('Subject: hello')]);
     await expect(cell(page, day).getByTestId('cmc-day-item')).toHaveCount(2);
     await expect(cell(page, day).getByTestId('cmc-day-count')).toHaveText('2');
   });
@@ -163,8 +166,8 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     await save(page);
 
     const now = await cmcDay(day);
-    expect(now[cmcCat.N.id].data.messages, 'CMC-03: the first message is gone').toEqual([cmcText.N2]);
-    expect(now[cmcCat.W.id].data.messages).toEqual([cmcText.W, 'And one more']);
+    expect(now[cmcCat.N.id].data.messages, 'CMC-03: the first message is gone, the second kept its name').toEqual([cmcMsg(cmcText.N2, cmcText.N2NAME)]);
+    expect(now[cmcCat.W.id].data.messages).toEqual([cmcMsg(cmcText.W), cmcMsg('And one more')]);
     expect(now[cmcCat.C.id], 'CMC-03: the removed category\'s doc is gone').toBeUndefined();
     expect(now[cmcCat.E.id].at, 'CMC-03: the untouched category was not written').toBe(was[cmcCat.E.id].at);
     await expect(cell(page, day).getByTestId('cmc-day-more')).toHaveCount(0);
@@ -173,7 +176,7 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     await section(page, cmcCat.W.name).getByTestId('cmc-message').fill('Changed');
     await save(page);
     const one = (await cmcDay(D('ONE')))[cmcCat.W.id].data;
-    expect([one.messages, one.legacyfield], 'CMC-03: a field this screen does not manage survives').toEqual([['Changed'], 'keep']);
+    expect([one.messages, one.legacyfield], 'CMC-03: a field this screen does not manage survives').toEqual([[cmcMsg('Changed')], 'keep']);
   });
 
   test('CMC-04 A day someone else changed meanwhile is not overwritten', async ({ page }) => {
@@ -182,11 +185,11 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     await openDay(page, day);
     const box = section(page, cmcCat.W.name).getByTestId('cmc-message');
     await box.fill('Mine');
-    await cmcSetBehind(day, cmcCat.W.id, ['Theirs']);
+    await cmcSetBehind(day, cmcCat.W.id, [cmcMsg('Theirs')]);
     await page.getByTestId('cmc-save').click();
     await expect(page.getByText('Not saved. Someone else changed this day.')).toBeVisible({ timeout: 30_000 });
     await expect(box, 'CMC-04: the typed text is still there to copy').toHaveValue('Mine');
-    expect((await cmcDay(day))[cmcCat.W.id].data.messages, 'CMC-04: their text stays').toEqual(['Theirs']);
+    expect((await cmcDay(day))[cmcCat.W.id].data.messages, 'CMC-04: their text stays').toEqual([cmcMsg('Theirs')]);
     await page.getByTestId('cmc-cancel').click();
     await expect(cell(page, day)).toContainText('Theirs', { timeout: 30_000 });
     await openDay(page, day);
@@ -265,7 +268,43 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     await save(page);
     expect((await cmcCategories())!.categories)
       .toEqual([{ id: 'notification', name: 'Notification' }, { id: 'wati', name: 'Wati' }, { id: 'email', name: 'Email' }]);
-    expect((await cmcDay(D('EMPTY')))['wati'].data.messages).toEqual(['The very first']);
+    expect((await cmcDay(D('EMPTY')))['wati'].data.messages).toEqual([cmcMsg('The very first')]);
+  });
+
+  test('CMC-09 A message is renamed by clicking its name; left blank it is "Message N" again', async ({ page }) => {
+    await open(page);
+    const day = D('FULL');
+    await openDay(page, day);
+    const n = section(page, cmcCat.N.name);
+    const names = n.getByTestId('cmc-message-name');
+    await expect(names.nth(0), 'CMC-09: not named yet').toHaveValue('Message 1');
+    await expect(names.nth(1), 'CMC-09: the stored name').toHaveValue(cmcText.N2NAME);
+    await expect(section(page, cmcCat.W.name).getByTestId('cmc-message-name'), 'CMC-09: no number for a single one').toHaveValue('Message');
+
+    await names.nth(0).click();
+    await names.nth(1).click();
+    await expect(page.getByTestId('cmc-save'), 'CMC-09: only looking is nothing to save').toBeDisabled();
+
+    await names.nth(0).click();
+    await page.keyboard.type('Morning push');                                        // replaces "Message 1" as a whole
+    await expect(names.nth(0)).toHaveValue('Morning push');
+    await page.keyboard.press('Enter');
+    await expect(n.getByTestId('cmc-message').nth(0), 'CMC-09: Enter goes on to the text').toBeFocused();
+    await expect(n.getByTestId('cmc-message').nth(0), 'CMC-09: … and adds no line to it').toHaveValue(cmcText.N1);
+    await names.nth(1).fill('');
+    await names.nth(1).blur();
+    await expect(names.nth(1), 'CMC-09: left blank → the default is back').toHaveValue('Message 2');
+    await n.getByTestId('cmc-message-add').click();
+    await names.nth(2).fill('  To be written  ');                                    // a name, no text yet
+    await save(page);
+
+    expect((await cmcDay(day))[cmcCat.N.id].data.messages)
+      .toEqual([cmcMsg(cmcText.N1, 'Morning push'), cmcMsg(cmcText.N2), cmcMsg('', 'To be written')]);
+    await openDay(page, day);
+    await expect(names.nth(0), 'CMC-09: the name is there again').toHaveValue('Morning push');
+    await expect(names.nth(1)).toHaveValue('Message 2');
+    await expect(names.nth(2)).toHaveValue('To be written');
+    await expect(n.getByTestId('cmc-message').nth(0), 'CMC-09: the text was not touched').toHaveValue(cmcText.N1);
   });
 
   test('CMC-08 The month can\'t be read: it says so, the days are off, Try again recovers', async ({ page }) => {

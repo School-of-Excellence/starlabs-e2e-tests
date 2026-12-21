@@ -1,7 +1,8 @@
 // The world of communication-calendar.spec.ts (CMC, 2026-12-21). EMULATOR / test project only (the shared admin init).
 //
 // All days are in NEXT month: never past, always there, one click from the month the screen opens on.
-//   5th   FULL     four categories (Notification with two messages) → three listed, "+1 more"
+// A message is { title, text }; title '' = not named (the dialog shows "Message N").
+//   5th   FULL     four categories (Notification with two messages, the second one named) → three listed, "+1 more"
 //   6th   ONE      Wati only, with an unmanaged field
 //   8th   EMPTY    nothing: the Add target
 //   12th  RETIRED  a category id that is no longer in the list → "Removed category"
@@ -28,8 +29,11 @@ export const cmcRetired = `${RUN}_cmc_retired`;
 export const cmcDayNo = { FULL: 5, ONE: 6, EMPTY: 8, RETIRED: 12, BLANK: 14 } as const;
 export const cmcText = {
   N1: 'Prerequisites are open', N2: 'Ten minutes today', W: 'Hi there\nStart here', E: 'Subject: Open now\n\nHello', C: 'Share it in the group',
-  ONE: 'Only one here', RETIRED: 'From an old category', OTHER: 'Another month',
+  N2NAME: 'Evening reminder', ONE: 'Only one here', RETIRED: 'From an old category', OTHER: 'Another month',
 };
+
+export interface CmcMessage { title: string; text: string; }
+export const cmcMsg = (text: string, title = ''): CmcMessage => ({ title, text });
 
 const pad = (n: number) => String(n).padStart(2, '0');
 /** `YYYY-MM-DD` of day `n`, `plus` months after `today`'s month. */
@@ -50,16 +54,16 @@ export async function seedCmc(today: string, opts: { categories: boolean }): Pro
   await wipeDays();
   if (!opts.categories) { await cats.delete(); return; }
   await cats.set({ categories: [{ ...cmcCat.N, note: 'keep me' }, cmcCat.W, cmcCat.E, cmcCat.C], legacyfield: 'keep', testrunid: RUN, _testdata: true });
-  const put = (date: string, category: string, messages: string[], more = {}) =>
+  const put = (date: string, category: string, messages: CmcMessage[], more = {}) =>
     db().collection(COL).doc(cmcId(date, category)).set({ date, category, messages, testrunid: RUN, _testdata: true, ...more });
   const D = (k: keyof typeof cmcDayNo) => cmcKey(today, cmcDayNo[k]);
   await Promise.all([
-    put(D('FULL'), cmcCat.E.id, [cmcText.E]), put(D('FULL'), cmcCat.C.id, [cmcText.C]),
-    put(D('FULL'), cmcCat.N.id, [cmcText.N1, cmcText.N2]), put(D('FULL'), cmcCat.W.id, [cmcText.W]),
-    put(D('ONE'), cmcCat.W.id, [cmcText.ONE], { legacyfield: 'keep' }),
-    put(D('RETIRED'), cmcRetired, [cmcText.RETIRED]),
+    put(D('FULL'), cmcCat.E.id, [cmcMsg(cmcText.E)]), put(D('FULL'), cmcCat.C.id, [cmcMsg(cmcText.C)]),
+    put(D('FULL'), cmcCat.N.id, [cmcMsg(cmcText.N1), cmcMsg(cmcText.N2, cmcText.N2NAME)]), put(D('FULL'), cmcCat.W.id, [cmcMsg(cmcText.W)]),
+    put(D('ONE'), cmcCat.W.id, [cmcMsg(cmcText.ONE)], { legacyfield: 'keep' }),
+    put(D('RETIRED'), cmcRetired, [cmcMsg(cmcText.RETIRED)]),
     put(D('BLANK'), cmcCat.N.id, []),
-    put(cmcKey(today, 5, 2), cmcCat.N.id, [cmcText.OTHER]),
+    put(cmcKey(today, 5, 2), cmcCat.N.id, [cmcMsg(cmcText.OTHER)]),
   ]);
 }
 
@@ -86,7 +90,7 @@ export async function cmcCategories(): Promise<Record<string, any> | null> {
   return s.exists ? s.data() : null;
 }
 /** Another admin, behind the open page's back. */
-export const cmcSetBehind = (date: string, category: string, messages: string[]): Promise<unknown> =>
+export const cmcSetBehind = (date: string, category: string, messages: CmcMessage[]): Promise<unknown> =>
   db().collection(COL).doc(cmcId(date, category)).set({ date, category, messages, testrunid: RUN, _testdata: true }, { merge: true });
 export async function cmcAddCategoryBehind(row: Record<string, any>): Promise<void> {
   const ref = db().collection('classify').doc(DOC);
