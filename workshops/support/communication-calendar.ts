@@ -33,6 +33,9 @@ export const cmcText = {
   N2NAME: 'Evening reminder', ONE: 'Only one here', RETIRED: 'From an old category', AM: 'Morning one', PM: 'Evening one', NOTIME: 'Some time today', OTHER: 'Another month',
 };
 
+/** Titles of two seeded workshops (seed-workshops.js: wsIds.W_ACTIVE, W_DASH). */
+export const cmcWs = { ACTIVE: `Active Workshop ${RUN}`, DASH: `Dashboard Workshop ${RUN}` };
+
 export interface CmcMessage { title: string; text: string; }
 export const cmcMsg = (text: string, title = ''): CmcMessage => ({ title, text });
 
@@ -104,6 +107,9 @@ export async function cmcCategories(): Promise<Record<string, any> | null> {
 /** Another admin adds one more block of a category (`key` makes its id). */
 export const cmcBlockBehind = (date: string, category: string, key: string, more: Record<string, any>): Promise<unknown> =>
   db().collection(COL).doc(`${cmcId(date, category)}_${key}`).set({ date, category, notes: '', time: '', order: 0, testrunid: RUN, _testdata: true, ...more });
+/** Gives a block made by cmcBlockBehind its workshop. */
+export const cmcSetWorkshop = (date: string, category: string, key: string, workshopid: string): Promise<unknown> =>
+  db().collection(COL).doc(`${cmcId(date, category)}_${key}`).update({ workshopid });
 /** Another admin, behind the open page's back. */
 export const cmcSetBehind = (date: string, category: string, messages: CmcMessage[]): Promise<unknown> =>
   db().collection(COL).doc(cmcId(date, category)).set({ date, category, messages, testrunid: RUN, _testdata: true }, { merge: true });

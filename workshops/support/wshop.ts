@@ -819,6 +819,7 @@ export async function resetWorkshopAdminLists(): Promise<void> {
     workshopeditaccess: [wsProfileIds.admin, wsProfileIds.mover],
     workshopnewusersaccess: [wsProfileIds.admin, wsProfileIds.mover],
     clearworkshop: [wsProfileIds.mover],
+    workshopcommunication: [wsProfileIds.admin],
     testrunid: RUN,
     _testdata: true,
   });
@@ -828,6 +829,12 @@ export async function resetWorkshopAdminLists(): Promise<void> {
 export async function setWorkshopClearList(ids: string[]): Promise<void> {
   const admin = seed.initAdmin();
   await admin.firestore().collection('static meta data').doc('Workshop Admin').set({ clearworkshop: ids }, { merge: true });
+}
+
+/** PRECONDITION write: who has "Communication" in the app bar's gear menu (reset with resetWorkshopAdminLists). */
+export async function setWorkshopCommunicationList(ids: string[]): Promise<void> {
+  const admin = seed.initAdmin();
+  await admin.firestore().collection('static meta data').doc('Workshop Admin').set({ workshopcommunication: ids }, { merge: true });
 }
 
 /** PRECONDITION write: replace W_DASH's whole grants map, profileid -> actions (reset with resetDashboardAccess). */

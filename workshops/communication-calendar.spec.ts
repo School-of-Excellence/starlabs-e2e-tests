@@ -28,13 +28,20 @@
 //   CMC-12  A day with something in it opens on View (nothing to type in, no Save): by time, names as headings, line breaks
 //           kept, notes beside. An empty day opens on Edit. Edit → View shows the unsaved text with Save on offer; a
 //           half-typed time keeps the Edit tab.
+//   CMC-13  The workshop of a block: chosen after Time by typing part of its title; its id is stored, the month and View show the
+//           title. Escape in the list closes only the list. NEGATIVE CONTROLS: a workshop alone is nothing to save; one that
+//           no longer exists reads "Removed workshop" and is not lost by editing something else.
+//   CMC-14  The workshop filter: the month lists only that workshop's blocks ("No workshop": only those without one); View
+//           starts with them and "Show N more" has the rest; Edit has the whole day; a new block starts with that workshop.
+//   CMC-15  The workshops can't be read → the dropdown says so with Try again; days can still be written.
 //
+// Hooks: `cpk` is the dropdown itself (communication-picker), found through the hook of the field it stands in.
 // Hooks: prefix `cmc` (communication-calendar.component.html) — all new with this screen, so the hub-ahead guard
 // (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
 import { test, expect, Page, Locator, Route } from '@playwright/test';
-import { installWshopStubs, loginAsWshopAdmin } from './support/wshop';
+import { installWshopStubs, loginAsWshopAdmin, wsIds } from './support/wshop';
 import {
-  cmcAddCategoryBehind, cmcBlockBehind, cmcBlocks, cmcCat, cmcCategories, cmcDay, cmcDayNo, cmcKey, cmcMsg, cmcSetBehind, cmcText, clearCmc, seedCmc,
+  cmcAddCategoryBehind, cmcBlockBehind, cmcBlocks, cmcCat, cmcCategories, cmcDay, cmcDayNo, cmcKey, cmcMsg, cmcSetBehind, cmcSetWorkshop, cmcText, cmcWs, clearCmc, seedCmc,
 } from './support/communication-calendar';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 
@@ -52,6 +59,14 @@ async function openDay(page: Page, key: string, tab: 'edit' | 'asOpened' = 'edit
     await page.getByTestId('cmc-tab-edit').click();
     await expect(page.getByTestId('cmc-tab-edit')).toHaveAttribute('aria-selected', 'true');
   }
+}
+/** Opens the dropdown in `field`, types, and picks the one row with that name. */
+async function pick(page: Page, field: Locator, name: string, find = ''): Promise<void> {
+  await field.getByTestId('cpk-open').click();
+  if (find) await page.getByTestId('cpk-search').fill(find);
+  await page.getByTestId('cpk-option').filter({ has: page.getByText(name, { exact: true }) }).click();   // exact: "Inactive …" contains "active …"
+  await expect(page.getByTestId('cpk-panel')).toHaveCount(0);
+  await expect(field.getByTestId('cpk-open')).toContainText(name);
 }
 async function save(page: Page): Promise<void> {
   await page.getByTestId('cmc-save').click();
@@ -146,7 +161,7 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     expect(Object.keys(stored).sort(), 'CMC-02: one doc per category').toEqual([cmcCat.E.id, cmcCat.N.id].sort());
     const { createdat, updatedat, ...doc } = stored[cmcCat.N.id].data;
     expect(doc).toEqual({
-      id: expect.stringMatching(/^[A-Za-z0-9]{20}$/), date: day, category: cmcCat.N.id, order: 0, time: '', notes: '',
+      id: expect.stringMatching(/^[A-Za-z0-9]{20}$/), date: day, category: cmcCat.N.id, order: 0, time: '', notes: '', workshopid: '',
       messages: [cmcMsg('First one'), cmcMsg('Second\nwith two lines')],
     });
     expect(isTs(createdat) && isTs(updatedat), 'CMC-02: both times are set').toBe(true);
@@ -448,6 +463,127 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     await openDay(page, D('FULL'), 'asOpened');
     await expect(view, 'CMC-12: opened again after the save → View').toHaveAttribute('aria-selected', 'true');
     await expect(page.getByTestId('cmc-view')).toContainText('Only for the team');
+  });
+
+  test('CMC-13 A block can belong to a workshop: its id is stored, its title shown', async ({ page }) => {
+    await open(page);
+    const day = D('ONE');
+    await openDay(page, day);
+    const w = section(page, cmcCat.W.name);
+    const field = w.getByTestId('cmc-workshop');
+    await expect(field.getByTestId('cpk-open')).toHaveText('No workshop');
+    await field.getByTestId('cpk-open').click();
+    await expect(page.getByTestId('cpk-loading')).toHaveCount(0, { timeout: 60_000 });
+    await expect(page.getByTestId('cpk-search'), 'CMC-13: ready to type').toBeFocused();
+    await page.getByTestId('cpk-search').fill('no such workshop at all');
+    await expect(page.getByTestId('cpk-none')).toHaveText('No match.');
+    await expect(page.getByTestId('cpk-option')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('cpk-panel')).toHaveCount(0);
+    await expect(page.getByTestId('cmc-editor'), 'CMC-13: Escape closed the list, not the dialog').toBeVisible();
+    await expect(page.getByTestId('cmc-save')).toBeDisabled();
+
+    await pick(page, field, cmcWs.ACTIVE, cmcWs.ACTIVE.split(' ').reverse().join(' ').toLowerCase());
+    await addButton(page, cmcCat.N.name).click();                                    // a workshop alone: not stored
+    await pick(page, section(page, cmcCat.N.name).getByTestId('cmc-workshop'), cmcWs.DASH);
+    await save(page);
+    const stored = await cmcDay(day);
+    expect(Object.keys(stored), 'CMC-13: no doc for the block without any text').toEqual([cmcCat.W.id]);
+    expect(stored[cmcCat.W.id].data).toMatchObject({ workshopid: wsIds.W_ACTIVE, messages: [cmcMsg(cmcText.ONE)], legacyfield: 'keep' });
+    await expect(cell(page, day).getByTestId('cmc-day-workshop')).toHaveText(cmcWs.ACTIVE);
+    await openDay(page, day, 'asOpened');
+    await expect(page.getByTestId('cmc-view-workshop')).toHaveText(cmcWs.ACTIVE);
+    await page.getByTestId('cmc-close').click();
+
+    // One that is gone: said, and kept when something else is changed.
+    await cmcBlockBehind(D('RETIRED'), cmcCat.W.id, 'gone', { messages: [cmcMsg('Its workshop is gone')], workshopid: 'no_such_workshop' });
+    await openDay(page, D('RETIRED'));
+    await expect(w.getByTestId('cmc-workshop').getByTestId('cpk-open')).toHaveText('Removed workshop', { timeout: 30_000 });
+    await w.getByTestId('cmc-notes').fill('Still here');
+    await save(page);
+    expect((await cmcDay(D('RETIRED')))[cmcCat.W.id].data).toMatchObject({ workshopid: 'no_such_workshop', notes: 'Still here' });
+  });
+
+  test('CMC-14 The workshop filter: the month, View, and the workshop of a new block', async ({ page }) => {
+    await open(page);
+    const day = D('REPEAT');
+    await cmcSetWorkshop(day, cmcCat.W.id, 'am', wsIds.W_ACTIVE);
+    await cmcSetWorkshop(day, cmcCat.W.id, 'pm', wsIds.W_DASH);
+    await page.getByTestId('cmc-today').click();                                     // reads again
+    await ready(page);
+    await nextMonth(page);
+    const items = cell(page, day).getByTestId('cmc-day-item');
+    const filter = page.getByTestId('cmc-filter-workshop');
+    await expect(items).toHaveCount(3);
+    await expect(filter.getByTestId('cpk-open')).toHaveText('All workshops');
+
+    await pick(page, filter, cmcWs.ACTIVE);
+    await expect(items, 'CMC-14: only this workshop').toHaveCount(1);
+    await expect(items).toContainText(cmcText.AM);
+    await expect(cell(page, D('FULL')).getByTestId('cmc-day-item'), 'CMC-14: a day without it is empty').toHaveCount(0);
+
+    await openDay(page, day, 'asOpened');
+    const blocks = page.getByTestId('cmc-view-block');
+    await expect(page.getByTestId('cmc-tab-view')).toHaveAttribute('aria-selected', 'true');
+    await expect(blocks).toHaveCount(1);
+    await expect(blocks).toContainText(cmcText.AM);
+    await page.getByTestId('cmc-view-more').click();
+    await expect(blocks, 'CMC-14: the rest of the day is one click away').toHaveCount(3);
+    await expect(page.getByTestId('cmc-view-more')).toHaveCount(0);
+    await page.getByTestId('cmc-tab-edit').click();
+    await expect(page.getByTestId('cmc-section'), 'CMC-14: Edit always has the whole day').toHaveCount(3);
+    await addButton(page, cmcCat.E.name).click();
+    const added = section(page, cmcCat.E.name);
+    await expect(added.getByTestId('cmc-workshop').getByTestId('cpk-open')).toContainText(cmcWs.ACTIVE);
+    await added.getByTestId('cmc-message').fill('For this workshop');
+    await save(page);
+    expect((await cmcBlocks(day)).find(b => b.data.category === cmcCat.E.id)!.data.workshopid).toBe(wsIds.W_ACTIVE);
+    await expect(items).toHaveCount(2);
+
+    await openDay(page, D('FULL'), 'asOpened');
+    await expect(page.getByTestId('cmc-tab-edit'), 'CMC-14: nothing for this workshop yet → Edit').toHaveAttribute('aria-selected', 'true');
+    await page.getByTestId('cmc-tab-view').click();
+    await expect(page.getByTestId('cmc-view-empty')).toHaveText('Nothing on this day matches the filter.');
+    await page.getByTestId('cmc-close').click();
+
+    await pick(page, filter, 'No workshop');
+    await expect(items, 'CMC-14: only the one without a workshop').toHaveCount(1);
+    await expect(items).toContainText(cmcText.NOTIME);
+    await pick(page, filter, 'All workshops');
+    await expect(cell(page, day).getByTestId('cmc-day-more'), 'CMC-14: all four again').toHaveText('+1 more');
+  });
+
+  test('CMC-15 The workshops can\'t be read: only the dropdown waits and says so; Try again', async ({ page }) => {
+    expected = [/Failed to load resource/i, /client is offline/i];
+    // The light query is held, then fails; the SDK read after it finds no network.
+    let letGo!: () => void;
+    const gate = new Promise<void>(r => { letGo = r; });
+    const pattern = '**/documents:runQuery**';
+    const hold = async (route: Route) => {
+      if (!(route.request().postData() || '').includes('workshopconfiguration')) return route.fallback();
+      await gate;
+      return route.abort('failed').catch(() => undefined);
+    };
+    await page.route(pattern, hold);
+    const open_ = page.getByTestId('cmc-filter-workshop').getByTestId('cpk-open');
+    try {
+      await open(page);
+      await openDay(page, D('ONE'));
+      await section(page, cmcCat.W.name).getByTestId('cmc-notes').fill('Saved without the list');
+      await save(page);
+      expect((await cmcDay(D('ONE')))[cmcCat.W.id].data.notes, 'CMC-15: the days do not wait for the list').toBe('Saved without the list');
+      await open_.click();
+      await expect(page.getByTestId('cpk-loading')).toBeVisible();
+      await page.context().setOffline(true);
+      letGo();
+      await expect(page.getByTestId('cpk-failed')).toContainText('Could not load the list.', { timeout: 60_000 });
+    } finally {
+      letGo();
+      await page.context().setOffline(false);
+      await page.unroute(pattern, hold);
+    }
+    await page.getByTestId('cpk-retry').click();
+    await expect(page.getByTestId('cpk-option').filter({ has: page.getByText(cmcWs.ACTIVE, { exact: true }) })).toHaveCount(1, { timeout: 60_000 });
   });
 
   test('CMC-08 The month can\'t be read: it says so, the days are off, Try again recovers', async ({ page }) => {

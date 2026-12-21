@@ -3,8 +3,8 @@
 // Calendar, to copy from while a dialog such as Send a notification is open. Read only.
 //
 //   CMW-01  The menu item opens today: by time (none = last), names, line breaks, notes; a Copy button for a name only where
-//           the admin gave one. Tomorrow's text is not there. NEGATIVE CONTROL: someone who can't open the Communication
-//           Calendar does not get the menu item.
+//           the admin gave one. Tomorrow's text is not there. NEGATIVE CONTROL (01b): someone who is not in the list for it
+//           (Workshop Admin, `workshopcommunication`) has no menu item, even with every other access; put in the list: has it.
 //   CMW-02  Over Send a notification: Copy a name → paste into Title, Copy a text → paste into Message (line breaks kept).
 //           Escape in the widget makes it small and leaves the dialog open; it opens again from its small button. It stays
 //           when the dialog closes and on another screen, and is gone after the X.
@@ -12,13 +12,15 @@
 //   CMW-04  Another admin changes and adds a message while it is open → the widget shows it by itself. It writes nothing.
 //   CMW-05  Offline it says the day could not be loaded, never that it is empty; back online it loads by itself.
 //   CMW-06  It is moved by its title and can't be pulled out of the window.
+//   CMW-07  The filters: a workshop, a category, both; the small button counts what is shown; they stay for the next day, where
+//           nothing matching is not "nothing saved"; Show all clears them. Escape in a list closes only the list.
 //
 // Hooks: `cmw` (communication-calendar/communication-widget), `app` (app.component.html: the gear and the menu item); `ahn`
 // and `new` only to open the Send a notification dialog. A file of its own: the hub-ahead guard skips it on app branches
 // without the widget.
 import { test, expect, Page, Locator } from '@playwright/test';
-import { installWshopStubs, loginAsWshopAdmin, loginAsWshopParticipant, wsAddNames } from './support/wshop';
-import { clearCmc, cmcBlockBehind, cmcBlocks, cmcCat, cmcMsg, cmcNear, seedCmc } from './support/communication-calendar';
+import { installWshopStubs, loginAsWshopAdmin, loginAsWshopMover, resetWorkshopAdminLists, setWorkshopCommunicationList, wsAddNames, wsIds, wsProfileIds } from './support/wshop';
+import { clearCmc, cmcBlockBehind, cmcBlocks, cmcCat, cmcMsg, cmcNear, cmcWs, seedCmc } from './support/communication-calendar';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 
 const T = { NAME: 'Evening reminder', NAMED: 'Ten minutes today', PLAIN: 'You are almost there\nOpen the app', LATE: 'See you tomorrow', NOTES: 'Ask the team first', TOMORROW: 'Doors are open' };
@@ -39,9 +41,9 @@ test.describe('Communication widget (app bar)', () => {
     TODAY = await page.evaluate(() => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); });
     await seedCmc(TODAY, { categories: true });
     await Promise.all([                                                                    // written out of order on purpose
-      cmcBlockBehind(TODAY, cmcCat.E.id, 'none', { notes: T.NOTES, messages: [] }),
+      cmcBlockBehind(TODAY, cmcCat.E.id, 'none', { notes: T.NOTES, messages: [], workshopid: wsIds.W_DASH }),
       cmcBlockBehind(TODAY, cmcCat.W.id, 'late', { time: '18:05', messages: [cmcMsg(T.LATE)] }),
-      cmcBlockBehind(TODAY, cmcCat.N.id, 'early', { time: '09:30', messages: [cmcMsg(T.NAMED, T.NAME), cmcMsg(T.PLAIN)] }),
+      cmcBlockBehind(TODAY, cmcCat.N.id, 'early', { time: '09:30', messages: [cmcMsg(T.NAMED, T.NAME), cmcMsg(T.PLAIN)], workshopid: wsIds.W_ACTIVE }),
       cmcBlockBehind(cmcNear(TODAY, 1), cmcCat.C.id, 'next', { time: '10:00', messages: [cmcMsg(T.TOMORROW)] }),
     ]);
   }
@@ -63,7 +65,7 @@ test.describe('Communication widget (app bar)', () => {
     assertNoFatal(guard, 'Communication widget: no fatal console errors / pageerrors');
   });
 
-  test('CMW-01 The menu item opens today\'s communication; it is only there for who can open the calendar', async ({ page }) => {
+  test('CMW-01 The menu item opens today\'s communication', async ({ page }) => {
     await seedToday(page);
     await loginAsWshopAdmin(page);
     await openWidget(page);
@@ -71,6 +73,7 @@ test.describe('Communication widget (app bar)', () => {
     await expect(page.getByTestId('cmw-today-tag')).toBeVisible();
     await expect(page.getByTestId('cmw-time'), 'CMW-01: by time, none last').toHaveText(['9:30 AM', '6:05 PM', 'No time']);
     await expect(page.getByTestId('cmw-list'), 'CMW-01: only this day').not.toContainText(T.TOMORROW);
+    await expect(page.getByTestId('cmw-workshop'), 'CMW-01: the workshop, where there is one').toHaveText([cmcWs.ACTIVE, cmcWs.DASH], { timeout: 60_000 });
 
     const early = item(page, cmcCat.N.name);
     await expect(early.getByTestId('cmw-message').nth(0)).toContainText(T.NAME);
@@ -83,12 +86,30 @@ test.describe('Communication widget (app bar)', () => {
     await expect(page.getByTestId('cmw-calendar')).toHaveAttribute('href', '/communicationcalendar');
   });
 
-  test('CMW-01b Someone who can\'t open the calendar does not get the menu item', async ({ page }) => {
-    await loginAsWshopParticipant(page);
-    await expect(page.locator('a.categorybox').filter({ hasText: /communication calendar/i }), 'the screens list is loaded').toHaveCount(1, { timeout: 60_000 });
-    await page.getByTestId('app-user-menu').click();
-    await expect(page.getByRole('menuitem', { name: 'Logout' })).toBeVisible();
-    await expect(page.getByTestId('app-communication')).toHaveCount(0);
+  test('CMW-01b Only the people in the list get the menu item', async ({ page }) => {
+    const gear = page.getByTestId('app-user-menu'), item = page.getByTestId('app-communication'), logout = page.getByRole('menuitem', { name: 'Logout' });
+    try {
+      await resetWorkshopAdminLists();
+      await loginAsWshopMover(page);                                                        // every other access the admin has
+      await gear.click();
+      await expect(logout).toBeVisible();
+      await expect(item).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(logout).toHaveCount(0);
+
+      await setWorkshopCommunicationList([wsProfileIds.mover]);
+      await gear.click();
+      await expect(item, 'CMW-01b: put in the list → there, without a reload').toBeVisible({ timeout: 30_000 });
+      await page.keyboard.press('Escape');
+      await expect(logout).toHaveCount(0);
+
+      await resetWorkshopAdminLists();
+      await gear.click();
+      await expect(logout).toBeVisible();
+      await expect(item, 'CMW-01b: taken out again → gone').toHaveCount(0, { timeout: 30_000 });
+    } finally {
+      await resetWorkshopAdminLists();
+    }
   });
 
   test('CMW-02 It stays on top of Send a notification: copy here, paste there', async ({ page }) => {
@@ -208,5 +229,44 @@ test.describe('Communication widget (app bar)', () => {
     await drag(-5000, -5000);
     await expect.poll(async () => { const b = (await panel.boundingBox())!; return [Math.round(b.x) + 0, Math.round(b.y) + 0]; }, { message: 'CMW-06: it stops at the edge' }).toEqual([0, 0]);
     await expect(page.getByTestId('cmw-item')).toHaveCount(3);
+  });
+
+  test('CMW-07 It filters by workshop and by category', async ({ page }) => {
+    await seedToday(page);
+    await loginAsWshopAdmin(page);
+    await openWidget(page);
+    const times = page.getByTestId('cmw-time');
+    const pick = async (field: Locator, name: string): Promise<void> => {
+      await field.getByTestId('cpk-open').click();
+      await page.getByTestId('cpk-option').filter({ has: page.getByText(name, { exact: true }) }).click();   // exact: "Inactive …" contains "active …"
+      await expect(field.getByTestId('cpk-open')).toContainText(name);
+    };
+    const workshop = page.getByTestId('cmw-filter-workshop'), category = page.getByTestId('cmw-filter-category');
+
+    await pick(workshop, cmcWs.ACTIVE);
+    await expect(times).toHaveText(['9:30 AM']);
+    await pick(workshop, 'No workshop');
+    await expect(times, 'CMW-07: the one without a workshop').toHaveText(['6:05 PM']);
+    await pick(workshop, 'All workshops');
+    await category.getByTestId('cpk-open').click();
+    await expect(page.getByTestId('cpk-option')).toHaveText(['All categories', cmcCat.N.name, cmcCat.W.name, cmcCat.E.name, cmcCat.C.name]);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('cpk-panel')).toHaveCount(0);
+    await expect(page.getByTestId('cmw-panel'), 'CMW-07: Escape closed the list, the widget is not made small').toBeVisible();
+
+    await pick(category, cmcCat.N.name);
+    await expect(times).toHaveText(['9:30 AM']);
+    await page.getByTestId('cmw-small').click();
+    await expect(page.getByTestId('cmw-count'), 'CMW-07: what is shown').toHaveText('1');
+    await page.getByTestId('cmw-pill').click();
+    await pick(workshop, cmcWs.DASH);
+    await expect(page.getByTestId('cmw-empty'), 'CMW-07: both must match').toContainText('Nothing on this day matches the filters.');
+
+    await page.getByTestId('cmw-next').click();
+    await expect(page.getByTestId('cmw-empty'), 'CMW-07: the filters stay; it is not "nothing saved"').toContainText('Nothing on this day matches the filters.', { timeout: 30_000 });
+    await page.getByTestId('cmw-show-all').click();
+    await expect(page.getByTestId('cmw-text')).toHaveText([T.TOMORROW]);
+    await expect(workshop.getByTestId('cpk-open')).toHaveText('All workshops');
+    await expect(category.getByTestId('cpk-open')).toHaveText('All categories');
   });
 });

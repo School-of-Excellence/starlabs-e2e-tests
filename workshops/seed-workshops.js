@@ -581,6 +581,8 @@ async function seedWorkshops() {
     // Clear comes only from this list or a workshop's own Clear tick (2026-11-12): mover has it, admin
     // (full dashboard access too) deliberately does not — WDA-09 / WDA-17 tell the two apart.
     clearworkshop: [PF.mover],
+    // "Communication" in the app bar's gear menu (2026-12-21): admin only — mover, with the same dashboard access, is the negative control.
+    workshopcommunication: [PF.admin],
     ...tag,
   });
   //  `workshopsettings/{workshop id}` — one document per workshop, carrying the workshop's own id.
