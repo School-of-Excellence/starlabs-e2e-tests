@@ -25,6 +25,9 @@
 //           category stays on offer; another admin's block added meanwhile is kept; removing one removes only its doc.
 //   CMC-11  Time and notes of a block: Notes is its last field; both are stored and there again; notes alone keep the block
 //           (the month shows them); everything cleared removes its doc. A half-typed time stops the save.
+//   CMC-12  A day with something in it opens on View (nothing to type in, no Save): by time, names as headings, line breaks
+//           kept, notes beside. An empty day opens on Edit. Edit → View shows the unsaved text with Save on offer; a
+//           half-typed time keeps the Edit tab.
 //
 // Hooks: prefix `cmc` (communication-calendar.component.html) — all new with this screen, so the hub-ahead guard
 // (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
@@ -40,10 +43,15 @@ const cell = (page: Page, key: string): Locator => page.getByTestId('cmc-day').a
 const section = (page: Page, name: string): Locator => page.getByTestId('cmc-section').filter({ has: page.getByTestId('cmc-section-name').getByText(name, { exact: true }) });
 const addButton = (page: Page, name: string): Locator => page.getByTestId('cmc-section-add').filter({ hasText: name });
 
-async function openDay(page: Page, key: string): Promise<void> {
+/** Opens a day; the cases that write go on to its Edit tab (a day with something in it opens on View). */
+async function openDay(page: Page, key: string, tab: 'edit' | 'asOpened' = 'edit'): Promise<void> {
   await cell(page, key).click();
   await expect(page.getByTestId('cmc-editor')).toBeVisible();
   await expect(page.getByTestId('cmc-editor-title')).toContainText(new RegExp(`, ${+key.slice(8)} \\w{3} ${key.slice(0, 4)}$`));
+  if (tab === 'edit') {
+    await page.getByTestId('cmc-tab-edit').click();
+    await expect(page.getByTestId('cmc-tab-edit')).toHaveAttribute('aria-selected', 'true');
+  }
 }
 async function save(page: Page): Promise<void> {
   await page.getByTestId('cmc-save').click();
@@ -391,6 +399,55 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
     await save(page);
     expect(await cmcDay(day), 'CMC-11: nothing written → no doc').toEqual({});
     await expect(cell(page, day).getByTestId('cmc-day-item')).toHaveCount(0);
+  });
+
+  test('CMC-12 A saved day opens on View, an empty one on Edit; View shows what is not saved yet too', async ({ page }) => {
+    await open(page);
+    const view = page.getByTestId('cmc-tab-view'), edit = page.getByTestId('cmc-tab-edit');
+    const blocks = page.getByTestId('cmc-view-block');
+
+    await openDay(page, D('EMPTY'), 'asOpened');
+    await expect(edit, 'CMC-12: nothing to view → Edit').toHaveAttribute('aria-selected', 'true');
+    await view.click();
+    await expect(page.getByTestId('cmc-view-empty')).toHaveText('Nothing is written for this day yet.');
+    await page.getByTestId('cmc-close').click();
+
+    await openDay(page, D('REPEAT'), 'asOpened');
+    await expect(view, 'CMC-12: something saved → View').toHaveAttribute('aria-selected', 'true');
+    await expect(blocks.getByTestId('cmc-view-time'), 'CMC-12: by time, none last').toHaveText(['9:30 AM', '6:05 PM', 'No time']);
+    await expect(page.getByTestId('cmc-editor').locator('textarea, input'), 'CMC-12: only to read').toHaveCount(0);
+    await expect(page.getByTestId('cmc-save')).toHaveCount(0);
+    await page.getByTestId('cmc-close').click();
+    await expect(page.getByTestId('cmc-editor')).toHaveCount(0);
+
+    await openDay(page, D('FULL'), 'asOpened');
+    await expect(blocks).toHaveCount(4);
+    const push = blocks.nth(0).getByTestId('cmc-view-message');
+    await expect(push).toHaveCount(2);
+    await expect(push.nth(0), 'CMC-12: not named → its number').toContainText('Message 1');
+    await expect(push.nth(0)).toContainText(cmcText.N1);
+    await expect(push.nth(1), 'CMC-12: the name is the heading').toContainText(cmcText.N2NAME);
+    expect(await blocks.nth(1).getByTestId('cmc-view-message').innerText(), 'CMC-12: a lone message has no heading; lines stay lines').toBe(cmcText.W);
+    await expect(blocks.nth(1).getByTestId('cmc-view-notes')).toHaveCount(0);
+
+    await edit.click();
+    const w = section(page, cmcCat.W.name);
+    await w.getByTestId('cmc-notes').fill('Only for the team');
+    await w.getByTestId('cmc-time').focus();
+    await page.keyboard.press('8');
+    await view.click();
+    await expect(page.getByText('Finish the time first'), 'CMC-12: a half-typed time is not dropped by the tab').toBeVisible();
+    await expect(edit).toHaveAttribute('aria-selected', 'true');
+    await w.getByTestId('cmc-time').fill('08:20');
+    await view.click();
+    await expect(blocks.nth(0).getByTestId('cmc-view-time'), 'CMC-12: the unsaved time already counts').toHaveText('8:20 AM');
+    await expect(blocks.nth(0).getByTestId('cmc-view-notes')).toContainText('Only for the team');
+    expect((await cmcDay(D('FULL')))[cmcCat.W.id].data.notes, 'CMC-12: not written yet').toBeUndefined();
+    await save(page);
+    expect((await cmcDay(D('FULL')))[cmcCat.W.id].data).toMatchObject({ time: '08:20', notes: 'Only for the team', messages: [cmcMsg(cmcText.W)] });
+    await openDay(page, D('FULL'), 'asOpened');
+    await expect(view, 'CMC-12: opened again after the save → View').toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('cmc-view')).toContainText('Only for the team');
   });
 
   test('CMC-08 The month can\'t be read: it says so, the days are off, Try again recovers', async ({ page }) => {
