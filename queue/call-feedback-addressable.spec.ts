@@ -15,6 +15,7 @@
 // unit spec call-feedback.unit.spec.ts (CFB-01…05), not re-asserted here. What is seeded vs computed: nothing
 // is seeded — these cases only register the hooks so the readiness gate credits them; the first behavioural
 // run is a real call on starlabs-test.
+// 2026-12-21 (operator): the form is required — Skip and its scf-skip hook are gone.
 import { test, expect } from '@playwright/test';
 import { loginAsOperator } from './support/auth';
 import { installAllExternalStubs } from './stubs';
@@ -44,7 +45,6 @@ test.describe('Queue — specialist call feedback (hooks addressable)', () => {
     expect(page.getByTestId('scf-issue-other')).toBeTruthy();
     expect(page.getByTestId('scf-comment')).toBeTruthy();
     expect(page.getByTestId('scf-submit')).toBeTruthy();
-    expect(page.getByTestId('scf-skip')).toBeTruthy();
   });
 
   test.fixme('SCF-ADDR2 thank-you lines on the leave / ended screens addressable (deferred behavioural)', async ({ page }) => {
