@@ -42,6 +42,8 @@ export function cmcKey(today: string, n: number, plus = 1): string {
   const d = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1 + plus, n));
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
+/** The day `n` days after (before) `today`; -1..1 are wiped with this world. */
+export const cmcNear = (today: string, n: number): string => cmcKey(today, +today.slice(8) + n, 0);
 export const cmcId = (date: string, category: string): string => `${date}_${category}`;
 
 let before: { data: Record<string, any> | null } | null = null;
@@ -51,7 +53,7 @@ export async function seedCmc(today: string, opts: { categories: boolean }): Pro
   const cats = db().collection('classify').doc(DOC);
   const snap = await cats.get();
   before = { data: snap.exists ? snap.data() : null };
-  days = [today, ...Object.values(cmcDayNo).map(n => cmcKey(today, n)), cmcKey(today, 5, 2)];
+  days = [cmcNear(today, -1), today, cmcNear(today, 1), ...Object.values(cmcDayNo).map(n => cmcKey(today, n)), cmcKey(today, 5, 2)];
   await wipeDays();
   if (!opts.categories) { await cats.delete(); return; }
   await cats.set({ categories: [{ ...cmcCat.N, note: 'keep me' }, cmcCat.W, cmcCat.E, cmcCat.C], legacyfield: 'keep', testrunid: RUN, _testdata: true });
