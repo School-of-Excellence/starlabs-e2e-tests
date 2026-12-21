@@ -1,0 +1,305 @@
+// communication-calendar.spec.ts — StarLabs "Communication Calendar" (/communicationcalendar, starlabs-angular 2026-12-21;
+// plan specs/plans/2026-12-21-communication-calendar.md, approved mockup specs/journals/2026-12-21-communication-calendar/).
+// A month calendar that STORES messages per day and category (nothing is sent): workshopcommunicationcalendar, one doc per
+// day + category { date, category: <id>, messages[] }; the categories are classify/communicationcategories [{ id, name }].
+//
+//   CMC-01  The month: a day lists its categories in LIST order (not write order) with the first line of the first
+//           message, a count when there is more than one, "+1 more" past three; a category that is gone reads "Removed
+//           category". NEGATIVE CONTROLS: a doc with no messages leaves its day empty; another month's doc is not shown.
+//   CMC-02  Add on an empty day: the dialog is 95% of the window; Save is off until something is written; two categories,
+//           two messages, a blank box → exactly two docs (blank dropped, createdat + updatedat); the day shows them.
+//   CMC-03  Edit: a changed message, one more, a category removed → only those docs change (an untouched one keeps its last
+//           write, an unmanaged field survives). Cancel writes nothing; the X asks first when something was typed.
+//   CMC-04  Another admin changes the day while it is open → "Not saved", their text stays, ours is still on screen; opened
+//           again it shows theirs.
+//   CMC-05  Categories: a rename keeps the id (the day docs are not touched, the calendar shows the new name), an added one
+//           gets its own id, another admin's addition and an unknown field survive; the same name twice → Save off.
+//   CMC-06  A category with messages can't be removed (it comes back, nothing written); an unused one can.
+//   CMC-07  First run (no categories doc): Notification, Wati, Email; opening writes nothing, the first saved day stores the
+//           list with its ids.
+//   CMC-08  The month can't be read → "Could not load the calendar", days switched off; Try again recovers.
+//
+// Hooks: prefix `cmc` (communication-calendar.component.html) — all new with this screen, so the hub-ahead guard
+// (scripts/readiness/landed-specs.cjs) skips this file on app branches without it.
+import { test, expect, Page, Locator, Route } from '@playwright/test';
+import { installWshopStubs, loginAsWshopAdmin } from './support/wshop';
+import {
+  cmcAddCategoryBehind, cmcCat, cmcCategories, cmcDay, cmcDayNo, cmcId, cmcKey, cmcSetBehind, cmcText, clearCmc, seedCmc,
+} from './support/communication-calendar';
+import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
+
+const isTs = (v: any) => !!v && typeof v.toDate === 'function';
+const cell = (page: Page, key: string): Locator => page.getByTestId('cmc-day').and(page.locator(`[data-day="${key}"]`));
+const section = (page: Page, name: string): Locator => page.getByTestId('cmc-section').filter({ has: page.getByTestId('cmc-section-name').getByText(name, { exact: true }) });
+const addButton = (page: Page, name: string): Locator => page.getByTestId('cmc-section-add').filter({ hasText: name });
+
+async function openDay(page: Page, key: string): Promise<void> {
+  await cell(page, key).click();
+  await expect(page.getByTestId('cmc-editor')).toBeVisible();
+  await expect(page.getByTestId('cmc-editor-title')).toContainText(new RegExp(`, ${+key.slice(8)} \\w{3} ${key.slice(0, 4)}$`));
+}
+async function save(page: Page): Promise<void> {
+  await page.getByTestId('cmc-save').click();
+  await expect(page.getByTestId('cmc-editor'), 'the dialog closes after the write').toHaveCount(0, { timeout: 30_000 });
+}
+
+test.describe('Communication Calendar (/communicationcalendar)', () => {
+  let guard: ConsoleGuard;
+  let expected: RegExp[] = [];
+  let TODAY = '';
+  const D = (k: keyof typeof cmcDayNo) => cmcKey(TODAY, cmcDayNo[k]);
+
+  /** Seeds, opens the screen and steps to next month, where the world is. */
+  async function open(page: Page, opts = { categories: true }): Promise<void> {
+    TODAY = await page.evaluate(() => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 10); });
+    await seedCmc(TODAY, opts);
+    await loginAsWshopAdmin(page);
+    await page.goto('/communicationcalendar', { waitUntil: 'domcontentloaded' });
+    await expect(page.getByTestId('cmc-page'), 'the screen opens for someone the route config allows').toBeVisible({ timeout: 60_000 });
+    await ready(page);
+    await nextMonth(page);
+  }
+  async function ready(page: Page): Promise<void> {
+    await expect(page.getByTestId('cmc-loading')).toHaveCount(0, { timeout: 60_000 });
+    await expect(page.getByTestId('cmc-load-error')).toHaveCount(0);
+  }
+  async function nextMonth(page: Page): Promise<void> {
+    await page.getByTestId('cmc-month-next').click();
+    await expect(cell(page, D('FULL')), 'next month is on screen').toBeEnabled({ timeout: 60_000 });
+  }
+
+  test.beforeEach(async ({ page }) => {
+    guard = attachConsoleGuard(page);
+    expected = [];
+    await installWshopStubs(page);
+  });
+  test.afterEach(async ({ page }) => {
+    await page.context().setOffline(false).catch(() => undefined);
+    await clearCmc();
+    assertNoFatal(guard, 'Communication Calendar: no fatal console errors / pageerrors', expected);
+  });
+
+  test('CMC-01 The month lists each day\'s categories in list order, with counts and "+N more"', async ({ page }) => {
+    await open(page);
+    const title = new Date(`${D('FULL')}T00:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    await expect(page.getByTestId('cmc-month')).toHaveText(title);
+    const items = cell(page, D('FULL')).getByTestId('cmc-day-item');
+    await expect(items, 'CMC-01: three of the four are listed').toHaveCount(3);
+    await expect(items.nth(0)).toContainText(cmcCat.N.name);
+    await expect(items.nth(0)).toContainText(cmcText.N1);
+    await expect(items.nth(0).getByTestId('cmc-day-count'), 'CMC-01: two messages').toHaveText('2');
+    await expect(items.nth(1)).toContainText(cmcCat.W.name);
+    await expect(items.nth(1), 'CMC-01: only the first line').not.toContainText('Start here');
+    await expect(items.nth(1).getByTestId('cmc-day-count'), 'CMC-01: no count for one message').toHaveCount(0);
+    await expect(items.nth(2)).toContainText('Subject: Open now');
+    await expect(cell(page, D('FULL')).getByTestId('cmc-day-more')).toHaveText('+1 more');
+
+    await expect(cell(page, D('ONE')).getByTestId('cmc-day-item')).toHaveCount(1);
+    await expect(cell(page, D('ONE')).getByTestId('cmc-day-more')).toHaveCount(0);
+    await expect(cell(page, D('RETIRED')).getByTestId('cmc-day-item')).toContainText('Removed category');
+    await expect(cell(page, D('BLANK')).getByTestId('cmc-day-item'), 'CMC-01: a doc with no messages is not a message').toHaveCount(0);
+    await expect(page.getByTestId('cmc-calendar'), 'CMC-01: another month\'s message is not here').not.toContainText(cmcText.OTHER);
+
+    await page.getByTestId('cmc-month-next').click();
+    await expect(cell(page, cmcKey(TODAY, 5, 2)).getByTestId('cmc-day-item'), 'CMC-01: … it is in its own month').toContainText(cmcText.OTHER, { timeout: 60_000 });
+    await page.getByTestId('cmc-today').click();
+    await expect(cell(page, TODAY), 'CMC-01: Today goes back to this month').toContainText('Today');
+  });
+
+  test('CMC-02 Adds two categories to an empty day: exactly two docs, blank boxes dropped', async ({ page }) => {
+    await open(page);
+    const day = D('EMPTY');
+    await openDay(page, day);
+    const share = (await page.getByTestId('cmc-editor').boundingBox())!.width / (await page.evaluate(() => window.innerWidth));
+    expect(share, 'CMC-02: the dialog is 95% of the window').toBeGreaterThan(0.94);
+    expect(share).toBeLessThan(0.96);
+    await expect(page.getByTestId('cmc-save'), 'CMC-02: nothing to save yet').toBeDisabled();
+
+    await addButton(page, cmcCat.N.name).click();
+    const n = section(page, cmcCat.N.name);
+    await expect(n.getByTestId('cmc-message'), 'CMC-02: its first box is ready to type in').toBeFocused();
+    await expect(page.getByTestId('cmc-save'), 'CMC-02: an empty box is nothing to save').toBeDisabled();
+    await expect(addButton(page, cmcCat.N.name), 'CMC-02: a category is offered once').toHaveCount(0);
+    await n.getByTestId('cmc-message').fill('  First one  ');
+    await n.getByTestId('cmc-message-add').click();
+    await n.getByTestId('cmc-message').nth(1).fill('Second\nwith two lines');
+    await n.getByTestId('cmc-message-add').click();                                  // stays blank
+    await addButton(page, cmcCat.E.name).click();
+    await section(page, cmcCat.E.name).getByTestId('cmc-message').fill('Subject: hello');
+    await save(page);
+
+    const stored = await cmcDay(day);
+    expect(Object.keys(stored).sort(), 'CMC-02: one doc per category').toEqual([cmcCat.E.id, cmcCat.N.id].sort());
+    const { createdat, updatedat, ...doc } = stored[cmcCat.N.id].data;
+    expect(doc).toEqual({ id: cmcId(day, cmcCat.N.id), date: day, category: cmcCat.N.id, messages: ['First one', 'Second\nwith two lines'] });
+    expect(isTs(createdat) && isTs(updatedat), 'CMC-02: both times are set').toBe(true);
+    expect(stored[cmcCat.E.id].data.messages).toEqual(['Subject: hello']);
+    await expect(cell(page, day).getByTestId('cmc-day-item')).toHaveCount(2);
+    await expect(cell(page, day).getByTestId('cmc-day-count')).toHaveText('2');
+  });
+
+  test('CMC-03 Edits a day: only the changed docs are written; Cancel and the X lose nothing by accident', async ({ page }) => {
+    await open(page);
+    const day = D('FULL');
+    const was = await cmcDay(day);
+
+    // Cancel: nothing written.
+    await openDay(page, day);
+    await section(page, cmcCat.W.name).getByTestId('cmc-message').fill('thrown away');
+    // The X asks first; "no" keeps the dialog and the text.
+    page.once('dialog', d => { expect(d.message()).toBe('Close without saving?'); void d.dismiss(); });
+    await page.getByTestId('cmc-close').click();
+    await expect(section(page, cmcCat.W.name).getByTestId('cmc-message')).toHaveValue('thrown away');
+    await page.getByTestId('cmc-cancel').click();
+    await expect(page.getByTestId('cmc-editor')).toHaveCount(0);
+    expect(await cmcDay(day), 'CMC-03: Cancel wrote nothing').toEqual(was);
+
+    await openDay(page, day);
+    await expect(section(page, cmcCat.W.name).getByTestId('cmc-message'), 'CMC-03: the stored text is back').toHaveValue(cmcText.W);
+    await section(page, cmcCat.N.name).getByTestId('cmc-message-remove').first().click();
+    await section(page, cmcCat.W.name).getByTestId('cmc-message-add').click();
+    await section(page, cmcCat.W.name).getByTestId('cmc-message').nth(1).fill('And one more');
+    await section(page, cmcCat.C.name).getByTestId('cmc-section-remove').click();
+    await save(page);
+
+    const now = await cmcDay(day);
+    expect(now[cmcCat.N.id].data.messages, 'CMC-03: the first message is gone').toEqual([cmcText.N2]);
+    expect(now[cmcCat.W.id].data.messages).toEqual([cmcText.W, 'And one more']);
+    expect(now[cmcCat.C.id], 'CMC-03: the removed category\'s doc is gone').toBeUndefined();
+    expect(now[cmcCat.E.id].at, 'CMC-03: the untouched category was not written').toBe(was[cmcCat.E.id].at);
+    await expect(cell(page, day).getByTestId('cmc-day-more')).toHaveCount(0);
+
+    await openDay(page, D('ONE'));
+    await section(page, cmcCat.W.name).getByTestId('cmc-message').fill('Changed');
+    await save(page);
+    const one = (await cmcDay(D('ONE')))[cmcCat.W.id].data;
+    expect([one.messages, one.legacyfield], 'CMC-03: a field this screen does not manage survives').toEqual([['Changed'], 'keep']);
+  });
+
+  test('CMC-04 A day someone else changed meanwhile is not overwritten', async ({ page }) => {
+    await open(page);
+    const day = D('ONE');
+    await openDay(page, day);
+    const box = section(page, cmcCat.W.name).getByTestId('cmc-message');
+    await box.fill('Mine');
+    await cmcSetBehind(day, cmcCat.W.id, ['Theirs']);
+    await page.getByTestId('cmc-save').click();
+    await expect(page.getByText('Not saved. Someone else changed this day.')).toBeVisible({ timeout: 30_000 });
+    await expect(box, 'CMC-04: the typed text is still there to copy').toHaveValue('Mine');
+    expect((await cmcDay(day))[cmcCat.W.id].data.messages, 'CMC-04: their text stays').toEqual(['Theirs']);
+    await page.getByTestId('cmc-cancel').click();
+    await expect(cell(page, day)).toContainText('Theirs', { timeout: 30_000 });
+    await openDay(page, day);
+    await expect(box).toHaveValue('Theirs');
+  });
+
+  test('CMC-05 Categories: a rename keeps its id, an added one gets its own, nobody else\'s change is lost', async ({ page }) => {
+    await open(page);
+    const was = await cmcDay(D('FULL'));
+    await page.getByTestId('cmc-categories').click();
+    await expect(page.getByTestId('cmc-cats')).toBeVisible();
+    const names = page.getByTestId('cmc-cat-name');
+    await expect(names).toHaveCount(4);
+    await expect(page.getByTestId('cmc-cats-save')).toBeDisabled();
+
+    await names.nth(1).fill(cmcCat.N.name.toUpperCase());
+    await expect(page.getByTestId('cmc-cats-error'), 'CMC-05: the same name twice').toHaveText('Two categories have the same name.');
+    await expect(page.getByTestId('cmc-cats-save')).toBeDisabled();
+    await names.nth(1).fill('CMC WhatsApp');
+    await page.getByTestId('cmc-cat-add').click();
+    await expect(page.getByTestId('cmc-cats-save'), 'CMC-05: a name is needed').toBeDisabled();
+    await names.nth(4).fill('CMC Brand New');
+    await cmcAddCategoryBehind({ id: 'cmc_theirs', name: 'CMC Theirs' });
+    await page.getByTestId('cmc-cats-save').click();
+    await expect(page.getByTestId('cmc-cats')).toHaveCount(0, { timeout: 30_000 });
+
+    const doc = (await cmcCategories())!;
+    expect(doc.categories.slice(0, 5), 'CMC-05: same ids and order, only the name changed; their row stayed')
+      .toEqual([{ ...cmcCat.N, note: 'keep me' }, { id: cmcCat.W.id, name: 'CMC WhatsApp' }, cmcCat.E, cmcCat.C, { id: 'cmc_theirs', name: 'CMC Theirs' }]);
+    expect(doc.categories).toHaveLength(6);
+    expect(doc.categories[5].name).toBe('CMC Brand New');
+    expect(doc.categories[5].id, 'CMC-05: an id of its own').toMatch(/^[A-Za-z0-9]{20}$/);
+    expect(doc.legacyfield).toBe('keep');
+    await expect(cell(page, D('FULL')), 'CMC-05: the calendar shows the new name').toContainText('CMC WhatsApp');
+    expect(await cmcDay(D('FULL')), 'CMC-05: no day was rewritten').toEqual(was);
+  });
+
+  test('CMC-06 A category with messages can\'t be removed; an unused one can', async ({ page }) => {
+    await open(page);
+    await cmcAddCategoryBehind({ id: 'cmc_spare', name: 'CMC Spare' });
+    await page.getByTestId('cmc-today').click();                                     // reads the list again
+    await ready(page);
+    const names = page.getByTestId('cmc-cat-name');
+    await page.getByTestId('cmc-categories').click();
+    await expect(names).toHaveCount(5);
+    const before = await cmcCategories();
+    await page.getByTestId('cmc-cat-row').nth(1).getByTestId('cmc-cat-remove').click();
+    await expect(names).toHaveCount(4);
+    await page.getByTestId('cmc-cats-save').click();
+    await expect(page.getByTestId('cmc-cats-error')).toHaveText(`${cmcCat.W.name} still has messages on some days, so it can't be removed.`, { timeout: 30_000 });
+    await expect(names.nth(1), 'CMC-06: it is back in its place').toHaveValue(cmcCat.W.name);
+    expect(await cmcCategories(), 'CMC-06: nothing was written').toEqual(before);
+
+    await page.getByTestId('cmc-cat-row').nth(4).getByTestId('cmc-cat-remove').click();
+    await page.getByTestId('cmc-cats-save').click();
+    await expect(page.getByTestId('cmc-cats')).toHaveCount(0, { timeout: 30_000 });
+    expect((await cmcCategories())!.categories.map((c: any) => c.id)).toEqual([cmcCat.N.id, cmcCat.W.id, cmcCat.E.id, cmcCat.C.id]);
+
+    // Cancel and the X leave the list as it is.
+    await page.getByTestId('cmc-categories').click();
+    await names.first().fill('never saved');
+    await page.getByTestId('cmc-cats-cancel').click();
+    await page.getByTestId('cmc-categories').click();
+    await expect(names.first()).toHaveValue(cmcCat.N.name);
+    await page.getByTestId('cmc-cats-close').click();
+    await expect(page.getByTestId('cmc-cats')).toHaveCount(0);
+  });
+
+  test('CMC-07 First run: the three starters; only the first save stores the list', async ({ page }) => {
+    await open(page, { categories: false });
+    await openDay(page, D('EMPTY'));
+    await expect(page.getByTestId('cmc-section-add')).toHaveText([/Notification/, /Wati/, /Email/]);
+    expect(await cmcCategories(), 'CMC-07: opening the screen writes nothing').toBeNull();
+    await addButton(page, 'Wati').click();
+    await page.getByTestId('cmc-message').fill('The very first');
+    await save(page);
+    expect((await cmcCategories())!.categories)
+      .toEqual([{ id: 'notification', name: 'Notification' }, { id: 'wati', name: 'Wati' }, { id: 'email', name: 'Email' }]);
+    expect((await cmcDay(D('EMPTY')))['wati'].data.messages).toEqual(['The very first']);
+  });
+
+  test('CMC-08 The month can\'t be read: it says so, the days are off, Try again recovers', async ({ page }) => {
+    expected = [/Communication calendar: could not load/, /client is offline/i, /Failed to get document/i];
+    await open(page);
+    // The next month's read is held (never reaches the emulator), then the network goes: a server-only read fails.
+    const first = cmcKey(TODAY, 1, 2);
+    let held = 0;
+    let letGo!: () => void;
+    const gate = new Promise<void>(r => { letGo = r; });
+    const pattern = '**/google.firestore.v1.Firestore/Listen/channel**';
+    const hold = async (route: Route) => {
+      if (route.request().method() !== 'POST' || !(route.request().postData() || '').includes(first)) return route.fallback();
+      held++;
+      await gate;
+      return route.abort('failed').catch(() => undefined);
+    };
+    await page.route(pattern, hold);
+    try {
+      await page.getByTestId('cmc-month-next').click();
+      await expect(page.getByTestId('cmc-loading')).toBeVisible();
+      await expect.poll(() => held, { timeout: 60_000 }).toBeGreaterThan(0);
+      await page.context().setOffline(true);
+      await expect(page.getByTestId('cmc-load-error')).toContainText('Could not load the calendar.', { timeout: 60_000 });
+      await expect(cell(page, cmcKey(TODAY, 5, 2)), 'CMC-08: no writing onto a month that was not read').toBeDisabled();
+      await expect(page.getByTestId('cmc-categories')).toBeDisabled();
+    } finally {
+      await page.context().setOffline(false);
+      letGo();
+      await page.unroute(pattern, hold);
+    }
+    await page.getByTestId('cmc-retry').click();
+    await expect(cell(page, cmcKey(TODAY, 5, 2)).getByTestId('cmc-day-item'), 'CMC-08: Try again loads').toContainText(cmcText.OTHER, { timeout: 60_000 });
+    await page.getByTestId('cmc-month-prev').click();
+    await expect(cell(page, D('FULL')).getByTestId('cmc-day-item')).toHaveCount(3, { timeout: 60_000 });
+  });
+});

@@ -1,0 +1,94 @@
+// The world of communication-calendar.spec.ts (CMC, 2026-12-21). EMULATOR / test project only (the shared admin init).
+//
+// All days are in NEXT month: never past, always there, one click from the month the screen opens on.
+//   5th   FULL     four categories (Notification with two messages) → three listed, "+1 more"
+//   6th   ONE      Wati only, with an unmanaged field
+//   8th   EMPTY    nothing: the Add target
+//   12th  RETIRED  a category id that is no longer in the list → "Removed category"
+//   14th  BLANK    a doc with no messages (negative control: the day stays empty)
+// The month after: OTHER (negative control: never in next month's cells).
+// classify/communicationcategories is a FIXED id: snapshotted before the seed and put back exactly after.
+// The app's own docs carry no run tag, so the teardown removes every doc on this world's days.
+import { db as adminDb } from '../../queue/support/firestore-admin';
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { initAdminAuto } = require('../../lib/seed-common');
+
+const RUN = process.env.WSHOP_RUNID || 'wshop';
+const db = (): any => { initAdminAuto(); return adminDb(); };
+const COL = 'workshopcommunicationcalendar';
+const DOC = 'communicationcategories';
+
+export const cmcCat = {
+  N: { id: `${RUN}_cmc_n`, name: `CMC Push ${RUN}` },
+  W: { id: `${RUN}_cmc_w`, name: `CMC Whats ${RUN}` },
+  E: { id: `${RUN}_cmc_e`, name: `CMC Mail ${RUN}` },
+  C: { id: `${RUN}_cmc_c`, name: `CMC Group ${RUN}` },
+};
+export const cmcRetired = `${RUN}_cmc_retired`;
+export const cmcDayNo = { FULL: 5, ONE: 6, EMPTY: 8, RETIRED: 12, BLANK: 14 } as const;
+export const cmcText = {
+  N1: 'Prerequisites are open', N2: 'Ten minutes today', W: 'Hi there\nStart here', E: 'Subject: Open now\n\nHello', C: 'Share it in the group',
+  ONE: 'Only one here', RETIRED: 'From an old category', OTHER: 'Another month',
+};
+
+const pad = (n: number) => String(n).padStart(2, '0');
+/** `YYYY-MM-DD` of day `n`, `plus` months after `today`'s month. */
+export function cmcKey(today: string, n: number, plus = 1): string {
+  const d = new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1 + plus, n));
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+}
+export const cmcId = (date: string, category: string): string => `${date}_${category}`;
+
+let before: { data: Record<string, any> | null } | null = null;
+let days: string[] = [];
+
+export async function seedCmc(today: string, opts: { categories: boolean }): Promise<void> {
+  const cats = db().collection('classify').doc(DOC);
+  const snap = await cats.get();
+  before = { data: snap.exists ? snap.data() : null };
+  days = [today, ...Object.values(cmcDayNo).map(n => cmcKey(today, n)), cmcKey(today, 5, 2)];
+  await wipeDays();
+  if (!opts.categories) { await cats.delete(); return; }
+  await cats.set({ categories: [{ ...cmcCat.N, note: 'keep me' }, cmcCat.W, cmcCat.E, cmcCat.C], legacyfield: 'keep', testrunid: RUN, _testdata: true });
+  const put = (date: string, category: string, messages: string[], more = {}) =>
+    db().collection(COL).doc(cmcId(date, category)).set({ date, category, messages, testrunid: RUN, _testdata: true, ...more });
+  const D = (k: keyof typeof cmcDayNo) => cmcKey(today, cmcDayNo[k]);
+  await Promise.all([
+    put(D('FULL'), cmcCat.E.id, [cmcText.E]), put(D('FULL'), cmcCat.C.id, [cmcText.C]),
+    put(D('FULL'), cmcCat.N.id, [cmcText.N1, cmcText.N2]), put(D('FULL'), cmcCat.W.id, [cmcText.W]),
+    put(D('ONE'), cmcCat.W.id, [cmcText.ONE], { legacyfield: 'keep' }),
+    put(D('RETIRED'), cmcRetired, [cmcText.RETIRED]),
+    put(D('BLANK'), cmcCat.N.id, []),
+    put(cmcKey(today, 5, 2), cmcCat.N.id, [cmcText.OTHER]),
+  ]);
+}
+
+async function wipeDays(): Promise<void> {
+  const s = await db().collection(COL).where('date', 'in', [...new Set(days)]).get();
+  await Promise.all(s.docs.map((d: any) => d.ref.delete()));
+}
+
+export async function clearCmc(): Promise<void> {
+  if (!before) return;
+  await wipeDays();
+  const cats = db().collection('classify').doc(DOC);
+  if (before.data) await cats.set(before.data); else await cats.delete();
+  before = null;
+}
+
+/** Every stored doc of a day by category id; `at` = its last write (to prove a doc was left alone). */
+export async function cmcDay(date: string): Promise<Record<string, { data: Record<string, any>; at: string }>> {
+  const s = await db().collection(COL).where('date', '==', date).get();
+  return Object.fromEntries(s.docs.map((d: any) => [d.data().category, { data: { ...d.data(), id: d.id }, at: `${d.updateTime.seconds}.${d.updateTime.nanoseconds}` }]));
+}
+export async function cmcCategories(): Promise<Record<string, any> | null> {
+  const s = await db().collection('classify').doc(DOC).get();
+  return s.exists ? s.data() : null;
+}
+/** Another admin, behind the open page's back. */
+export const cmcSetBehind = (date: string, category: string, messages: string[]): Promise<unknown> =>
+  db().collection(COL).doc(cmcId(date, category)).set({ date, category, messages, testrunid: RUN, _testdata: true }, { merge: true });
+export async function cmcAddCategoryBehind(row: Record<string, any>): Promise<void> {
+  const ref = db().collection('classify').doc(DOC);
+  await ref.update({ categories: [...((await ref.get()).data().categories), row] });
+}
