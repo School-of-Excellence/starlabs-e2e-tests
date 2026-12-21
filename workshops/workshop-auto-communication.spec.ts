@@ -17,7 +17,8 @@
 // live-mt-server.wati.io request is answered in the browser, with a fake key in classify/eventwati.
 //
 // WAC-08..12 (added 2026-12-21): templates or settings that can't be read or saved, Remove, Every night ↔ Once, email only,
-// leaving, a workshop without main challenges, a challenge added meanwhile. What the 9 PM function then sends:
+// leaving, a workshop without main challenges, a challenge added meanwhile. WAC-13/14: Off can always be saved, also with a rule
+// that is not filled in, and On looks at the templates again; a workshop that is not created yet. What the 9 PM function sends:
 // workshop-auto-communication-send.spec.ts.
 import { test, expect, Page, Locator, Route } from '@playwright/test';
 import { installWshopStubs, loginAsWshopAdmin, workshopSettingsDoc, workshopConfigStamp } from './support/wshop';
@@ -223,6 +224,10 @@ test.describe('Workshop Settings — Auto communication (real UI, Firestore orac
     await page.getByTestId('wac-enabled').click();
     await page.getByTestId('wac-save').click();
     expect(await saved((x) => x?.enabled === false)).toEqual({ ...stored, enabled: false });
+    await expect(page.getByTestId('ws-toggle-section-autocomm')).toContainText('Off');
+    await page.getByTestId('wac-enabled').click();
+    await expect(page.getByTestId('wac-blocker'), 'on again only with a template that can be sent').toHaveText('1. Not started: the WhatsApp template is no longer approved, choose another or remove it');
+    await expect(page.getByTestId('wac-save')).toBeDisabled();
   });
 
   test('WAC-05 a long WATI list: a normal (not instant) mouse click picks the template, and the list keeps its rows', async ({ page }) => {
@@ -338,6 +343,16 @@ test.describe('Workshop Settings — Auto communication (real UI, Firestore orac
     await pickTemplate(em, MAIL_BARE.name);
     await expect(em.getByTestId('wac-vars-unknown')).toContainText('variables were not recorded');
     await expect(em.getByTestId('wac-var-row')).toHaveCount(0);
+    await expect(page.getByTestId('wac-blocker'), 'it would go out with blanks').toContainText("3. Not started: the email template's variables were not recorded");
+    await expect(page.getByTestId('wac-save')).toBeDisabled();
+    await em.getByTestId('wac-vars-check').click();
+    await expect(em.getByTestId('wac-vars-check'), 'read again').toBeEnabled();
+    await expect(em.getByTestId('wac-vars-unknown'), 'nothing was changed there').toBeVisible();
+    await store().collection('email templates').doc(MAIL_BARE.id).update({ templatemodel: ['name'] });
+    await em.getByTestId('wac-vars-check').click();
+    await expect(em.getByTestId('wac-vars-unknown'), 'saved in the template editor meanwhile').toHaveCount(0);
+    await expect(em.getByTestId('wac-var-name')).toHaveText(['{{name}}']);
+    await expect(page.getByTestId('wac-blocker')).toHaveText('3. Not started: choose a value for 1 email variable');
     await pickTemplate(em, MAIL.name);
     await expect(em.getByTestId('wac-vars-unknown')).toHaveCount(0);
     await fill(em, 'name', 'Name');
@@ -362,8 +377,9 @@ test.describe('Workshop Settings — Auto communication (real UI, Firestore orac
 
   test('WAC-10 the settings cannot be read, then not saved: it says so, nothing can be overwritten or lost, trying again works', async ({ page }) => {
     test.setTimeout(90_000);
-    // The whole document is refused, so the tab's other sections report it too.
-    expected = [/insufficient permissions/i];
+    // The whole document is refused, so the Mail template section reports it too. By the app's own words: the emulator
+    // answers "false for 'get' @ L5", never "insufficient permissions".
+    expected = [/Could not read the (auto communication|email template) settings/, /Error saving auto communication/];
     await loginAsWshopAdmin(page);
     await withClientRule('workshopsettings', 'write', async () => {
       await page.goto(`/workshopconfig/${W}`, { waitUntil: 'domcontentloaded' });
@@ -428,5 +444,72 @@ test.describe('Workshop Settings — Auto communication (real UI, Firestore orac
     await expect(hours).toHaveValue('9');
     await row(page, 3).getByTestId('wac-challenge-toggle').click();
     await expect(rule(page, 3, 'Not started').getByTestId('wac-hours'), 'it can be filled in at once').toHaveValue('');
+  });
+
+  test('WAC-13 Off is saved whatever is missing, and keeps the saved rules; On looks at the templates again first', async ({ page }) => {
+    test.setTimeout(90_000);
+    expected = [/WATI templates could not be loaded/];
+    // Saved when the template had one variable; it has four now.
+    const stored = { enabled: true, challenges: { [C1]: { notstarted: { hours: 24, repeat: 'once', nights: 5, watitemplate: WATI, watimessage: { name: { type: 'name' } }, emailtemplate: '', emailmessage: {} } } } };
+    const missing = '1. Not started: choose a value for 3 WhatsApp variables';
+    await seedWorld(stored);
+    let down = false;
+    await page.route(/^https:\/\/live-mt-server\.wati\.io\//, (route: Route) => down && route.request().method() !== 'OPTIONS'
+      ? route.fulfill({ status: 500, headers: { 'access-control-allow-origin': '*' }, body: '' })
+      : route.fallback());
+    await loginAsWshopAdmin(page);
+    await openSection(page);
+    await row(page, 0).getByTestId('wac-challenge-toggle').click();
+    const hours = rule(page, 0, 'Not started').getByTestId('wac-hours');
+    await hours.fill('30');
+    await expect(page.getByTestId('wac-blocker')).toHaveText(missing, { timeout: 20_000 });
+    await expect(page.getByTestId('wac-save'), 'a change while it is on still waits').toBeDisabled();
+    await page.getByTestId('wac-enabled').click();
+    await expect(page.getByTestId('wac-blocker')).toHaveText(`Save switches it off now. Still to fill in: ${missing}`);
+    await page.getByTestId('wac-save').click();
+    expect(await saved((x) => x?.enabled === false), 'only the switch: no 30 hours').toEqual({ ...stored, enabled: false });
+    expect((await workshopSettingsDoc(W))['q&a'], 'the other settings stay').toEqual(QNA);
+    await expect(page.getByTestId('ws-toggle-section-autocomm')).toContainText('Off');
+    await expect(hours).toHaveValue('30');
+    await expect(page.getByTestId('wac-dirty'), 'the 30 hours are not saved').toBeVisible();
+    await expect(page.getByTestId('wac-save')).toBeDisabled();
+
+    // The list is already here from the open challenge: it is still read again.
+    down = true;
+    await page.getByTestId('wac-enabled').click();
+    await expect(page.getByTestId('wac-blocker'), 'not checked against the old list').toHaveText('Could not load the templates to check them.', { timeout: 30_000 });
+    await page.getByTestId('wac-enabled').click();
+    await expect(page.getByTestId('wac-blocker')).toHaveCount(0);
+
+    // Another day: nobody opens the challenge.
+    await openSection(page);
+    await page.getByTestId('wac-enabled').click();
+    await expect(page.getByTestId('wac-blocker')).toHaveText('Could not load the templates to check them.', { timeout: 30_000 });
+    await expect(page.getByTestId('wac-save')).toBeDisabled();
+    down = false;
+    await page.getByTestId('wac-check-retry').click();
+    await expect(page.getByTestId('wac-blocker'), 'found without opening it').toHaveText(missing, { timeout: 30_000 });
+    await expect(page.getByTestId('wac-check-retry')).toHaveCount(0);
+    await expect(page.getByTestId('wac-save')).toBeDisabled();
+    await row(page, 0).getByTestId('wac-challenge-toggle').click();
+    await pickTemplate(channel(rule(page, 0, 'Not started'), 'WhatsApp'), 'workshop_plain');
+    await page.getByTestId('wac-save').click();
+    expect((await saved((x) => x?.enabled === true)).challenges[C1].notstarted, 'filled in → on').toMatchObject({ hours: 24, watitemplate: 'workshop_plain', watimessage: {} });
+  });
+
+  test('WAC-14 a workshop that is not created yet: it says what to do first; once created, the section is there', async ({ page }) => {
+    await store().collection('workshopconfiguration').doc(W).delete();
+    await store().collection('workshopsettings').doc(W).delete();
+    await loginAsWshopAdmin(page);
+    await page.goto(`/workshopconfig/${W}`, { waitUntil: 'domcontentloaded' });
+    await expect(page.getByText('New workshop · not saved yet')).toBeVisible({ timeout: 30_000 });
+    await page.locator('.tabs .tab', { hasText: 'Settings' }).click();
+    await expect(page.getByTestId('wac-not-created')).toHaveText('Save the Enrollment page first — it creates the workshop.', { timeout: 30_000 });
+    await expect(page.getByTestId('wac-loading')).toHaveCount(0);
+    await expect(page.getByTestId('wac-enabled')).toHaveCount(0);
+    await seedWorld();
+    await expect(page.getByTestId('wac-enabled')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('wac-not-created')).toHaveCount(0);
+    await expect(page.getByTestId('wac-challenge')).toHaveCount(3);
   });
 });

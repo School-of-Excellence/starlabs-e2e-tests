@@ -12,8 +12,8 @@
 //   WAS-03  Not started: the hours count from the enrolment, from finishing the challenge before, or from the start date.
 //   WAS-04  Not live, completed or switched off → nothing; then the same person gets it (the zeros were real).
 //   WAS-05  WATI says no → tried again the next night. No answer at all → never again: it may have gone. The email goes anyway.
-//   WAS-06  The whole 9 PM run: the evergreen workshop's message of the day, live on the web only, then the reminder. One
-//           failed person stops nobody.
+//   WAS-06  The whole 9 PM run: the evergreen workshop's message of the day (typed on several lines, sent on one), live on the
+//           web only, then the reminder. One failed person stops nobody.
 //
 // CF-AHEAD GUARD: skipped while the cloud function checkout has no sendChallengeAutoCommunication (CF_PATH=../cloud-function
 // for a local run against the change). Emulator only.
@@ -297,7 +297,7 @@ test.describe('Auto communication — what the 9 PM run sends (the real function
   test('WAS-06 the 9 PM run: the message of the day, then the reminder; one failed person stops nobody', async () => {
     const daily = {
       evergreenWorkshop: true, active: false,
-      evergreenWorkshopMeta: { workshopDays: 3, dailyCommunication: { 0: 'Day 0', 1: 'Day 1', 2: 'Day 2' }, dailyCommunication2: { 0: 'More 0', 1: 'More 1', 2: 'More 2' } },
+      evergreenWorkshopMeta: { workshopDays: 3, dailyCommunication: { 0: 'Day 0', 1: 'Day 1\n\nOpen the app ', 2: 'Day 2' }, dailyCommunication2: { 0: 'More 0', 1: 'More 1', 2: 'More 2' } },
     };
     await workshop(W, { ...daily, webactive: true });
     await workshop(W_OFF, daily);
@@ -319,8 +319,8 @@ test.describe('Auto communication — what the 9 PM run sends (the real function
     expect(sentTo('WorkshopEvergreenEiflix'), 'WAS-06: the message of the day').toEqual(['due', 'refused']);
     const post = cf.posts.find(p => p.body.broadcast_name === 'WorkshopEvergreenEiflix' && p.url.endsWith(phone('due')))!;
     expect(post.body.template_name).toBe('workshop_evergreen_auto_3variable_reminder');
-    expect(post.body.parameters, 'WAS-06: both texts of day 1').toEqual([
-      { name: 'name', value: 'Was due' }, { name: 'message', value: 'Day 1' }, { name: '1', value: 'More 1' }, { name: 'link', value: LINK },
+    expect(post.body.parameters, 'WAS-06: both texts of day 1, on one line (WhatsApp refuses a line break)').toEqual([
+      { name: 'name', value: 'Was due' }, { name: 'message', value: 'Day 1 Open the app' }, { name: '1', value: 'More 1' }, { name: 'link', value: LINK },
     ]);
     expect(sentTo(), 'WAS-06: and the reminder, only for the one who is due').toEqual(['due']);
   });

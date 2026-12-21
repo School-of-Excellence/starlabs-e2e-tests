@@ -597,7 +597,7 @@ test.describe('Communication Calendar (/communicationcalendar)', () => {
 
   test('CMC-16 The database rules refuse a change: it says so, nothing typed is lost', async ({ page }) => {
     const refused = page.getByText('Not saved. The database rules do not allow this change.');
-    expected = [/could not save the (day|categories)/, /insufficient permissions/i];
+    expected = [/could not save the (day|categories)/];
     await open(page);
     const day = D('ONE');
     const box = section(page, cmcCat.W.name).getByTestId('cmc-message');
