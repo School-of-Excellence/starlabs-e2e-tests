@@ -5,6 +5,7 @@
 //   5th   FULL     four categories (Notification with two messages, the second one named) → three listed, "+1 more"
 //   6th   ONE      Wati only, with an unmanaged field
 //   8th   EMPTY    nothing: the Add target
+//   10th  REPEAT   Wati twice (evening written first, then morning) and a Notification without a time → listed by time
 //   12th  RETIRED  a category id that is no longer in the list → "Removed category"
 //   14th  BLANK    a doc with no messages (negative control: the day stays empty)
 // The month after: OTHER (negative control: never in next month's cells).
@@ -26,10 +27,10 @@ export const cmcCat = {
   C: { id: `${RUN}_cmc_c`, name: `CMC Group ${RUN}` },
 };
 export const cmcRetired = `${RUN}_cmc_retired`;
-export const cmcDayNo = { FULL: 5, ONE: 6, EMPTY: 8, RETIRED: 12, BLANK: 14 } as const;
+export const cmcDayNo = { FULL: 5, ONE: 6, EMPTY: 8, REPEAT: 10, RETIRED: 12, BLANK: 14 } as const;
 export const cmcText = {
   N1: 'Prerequisites are open', N2: 'Ten minutes today', W: 'Hi there\nStart here', E: 'Subject: Open now\n\nHello', C: 'Share it in the group',
-  N2NAME: 'Evening reminder', ONE: 'Only one here', RETIRED: 'From an old category', OTHER: 'Another month',
+  N2NAME: 'Evening reminder', ONE: 'Only one here', RETIRED: 'From an old category', AM: 'Morning one', PM: 'Evening one', NOTIME: 'Some time today', OTHER: 'Another month',
 };
 
 export interface CmcMessage { title: string; text: string; }
@@ -61,6 +62,9 @@ export async function seedCmc(today: string, opts: { categories: boolean }): Pro
     put(D('FULL'), cmcCat.E.id, [cmcMsg(cmcText.E)]), put(D('FULL'), cmcCat.C.id, [cmcMsg(cmcText.C)]),
     put(D('FULL'), cmcCat.N.id, [cmcMsg(cmcText.N1), cmcMsg(cmcText.N2, cmcText.N2NAME)]), put(D('FULL'), cmcCat.W.id, [cmcMsg(cmcText.W)]),
     put(D('ONE'), cmcCat.W.id, [cmcMsg(cmcText.ONE)], { legacyfield: 'keep' }),
+    cmcBlockBehind(D('REPEAT'), cmcCat.W.id, 'pm', { time: '18:05', order: 0, messages: [cmcMsg(cmcText.PM)] }),
+    cmcBlockBehind(D('REPEAT'), cmcCat.W.id, 'am', { time: '09:30', order: 1, messages: [cmcMsg(cmcText.AM)] }),
+    put(D('REPEAT'), cmcCat.N.id, [cmcMsg(cmcText.NOTIME)]),
     put(D('RETIRED'), cmcRetired, [cmcMsg(cmcText.RETIRED)]),
     put(D('BLANK'), cmcCat.N.id, []),
     put(cmcKey(today, 5, 2), cmcCat.N.id, [cmcMsg(cmcText.OTHER)]),
@@ -80,7 +84,13 @@ export async function clearCmc(): Promise<void> {
   before = null;
 }
 
-/** Every stored doc of a day by category id; `at` = its last write (to prove a doc was left alone). */
+/** Every stored block of a day, by time ('' last), for days where a category repeats; `at` = its last write. */
+export async function cmcBlocks(date: string): Promise<Array<{ id: string; data: Record<string, any>; at: string }>> {
+  const s = await db().collection(COL).where('date', '==', date).get();
+  return s.docs.map((d: any) => ({ id: d.id, data: d.data(), at: `${d.updateTime.seconds}.${d.updateTime.nanoseconds}` }))
+    .sort((a: any, b: any) => +!a.data.time - +!b.data.time || String(a.data.time).localeCompare(String(b.data.time)));
+}
+/** Every stored doc of a day by category id (days where no category repeats); `at` = its last write (to prove a doc was left alone). */
 export async function cmcDay(date: string): Promise<Record<string, { data: Record<string, any>; at: string }>> {
   const s = await db().collection(COL).where('date', '==', date).get();
   return Object.fromEntries(s.docs.map((d: any) => [d.data().category, { data: { ...d.data(), id: d.id }, at: `${d.updateTime.seconds}.${d.updateTime.nanoseconds}` }]));
@@ -89,6 +99,9 @@ export async function cmcCategories(): Promise<Record<string, any> | null> {
   const s = await db().collection('classify').doc(DOC).get();
   return s.exists ? s.data() : null;
 }
+/** Another admin adds one more block of a category (`key` makes its id). */
+export const cmcBlockBehind = (date: string, category: string, key: string, more: Record<string, any>): Promise<unknown> =>
+  db().collection(COL).doc(`${cmcId(date, category)}_${key}`).set({ date, category, notes: '', time: '', order: 0, testrunid: RUN, _testdata: true, ...more });
 /** Another admin, behind the open page's back. */
 export const cmcSetBehind = (date: string, category: string, messages: CmcMessage[]): Promise<unknown> =>
   db().collection(COL).doc(cmcId(date, category)).set({ date, category, messages, testrunid: RUN, _testdata: true }, { merge: true });
