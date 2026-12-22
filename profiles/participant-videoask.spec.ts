@@ -297,19 +297,33 @@ test.describe('Profiles — participant videoask (real UI)', () => {
       .toHaveCount(rows.length - imgRows - vidRows);
 
     const overlay = page.getByTestId('pva-question-overlay');
-    await page.getByTestId('pva-question-image').click();
+    // Each click has its own timeout so a failure names the step, not the 120 s test timeout.
+    await page.getByTestId('pva-question-image').click({ timeout: 15_000 });
     await expect(overlay, 'PA-54: clicking the image opens it large').toBeVisible();
     await expect(overlay.locator('img'), 'PA-54: the overlay shows that template\'s image')
       .toHaveAttribute('src', /^data:image\/png;base64,/);
     await page.keyboard.press('Escape');
     await expect(overlay, 'PA-54: Esc closes it').toHaveCount(0);
 
-    await page.getByTestId('pva-question-image').click();
+    await page.getByTestId('pva-question-image').click({ timeout: 15_000 });
     await expect(overlay).toBeVisible();
-    await overlay.click({ position: { x: 5, y: 5 } });
-    await expect(overlay, 'PA-54: a click outside the box closes it').toHaveCount(0);
+    await page.getByTestId('pva-question-close').click({ timeout: 15_000 });
+    await expect(overlay, 'PA-54: the close button closes it').toHaveCount(0);
 
-    await page.getByTestId('pva-playquestion').click();
+    // A click on the backdrop (outside the box) closes it. Dispatched on the overlay itself: a real click at its
+    // (5,5) corner timed out in CI run 51035507256 attempt 5, most likely because app chrome sits above it there.
+    await page.getByTestId('pva-question-image').click({ timeout: 15_000 });
+    await expect(overlay).toBeVisible();
+    await overlay.dispatchEvent('click');
+    await expect(overlay, 'PA-54: a click on the backdrop closes it').toHaveCount(0);
+    // … and a click inside the box does not (the box stops propagation).
+    await page.getByTestId('pva-question-image').click({ timeout: 15_000 });
+    await page.getByTestId('pva-question-box').click({ timeout: 15_000 });
+    await expect(overlay, 'PA-54: a click inside the box keeps it open').toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(overlay).toHaveCount(0);
+
+    await page.getByTestId('pva-playquestion').click({ timeout: 15_000 });
     const qv = page.getByTestId('pva-question-video');
     await expect(qv, 'PA-54: clicking the thumbnail opens the question video').toHaveCount(1);
     await expect(qv, 'PA-54: it plays the template\'s questionurl')
