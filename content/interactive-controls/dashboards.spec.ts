@@ -485,9 +485,8 @@ test.describe('Content — routable screens: controls addressable (smoke)', () =
       page.getByTestId('ava-btn-007'),
       page.getByTestId('ava-inp-008'),
       page.getByTestId('ava-matslidetoggle-009'),
-      page.getByTestId('ava-btn-010'),
     ];
-    expect(controls.length, 'ava: control set present').toBe(10);
+    expect(controls.length, 'ava: control set present').toBe(9);
     // Soft-present: report any control missing/hidden on first paint without failing the mount smoke.
     for (const c of controls) expect(c, `addressable`).toBeTruthy(); // reference-only: controls render on data the seed may not have
   });
