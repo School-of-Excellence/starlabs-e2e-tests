@@ -116,12 +116,12 @@ async function openDialog(page: Page): Promise<Locator> {
     await expect(row, `the row of ${p.name} renders`).toHaveCount(1, { timeout: 30_000 });
     await row.locator('mat-checkbox input[type="checkbox"], mat-checkbox').first().click();
   }
+  await page.getByTestId('new-toggle-comm-31').click();
   return openForTicked(page);
 }
 
-/** The dialog for the people who are ticked. */
+/** The dialog for the people who are ticked. "Send communication" is open already and stays open behind the dialog: a second press would close it. */
 async function openForTicked(page: Page): Promise<Locator> {
-  await page.getByTestId('new-toggle-comm-31').click();
   await page.getByTestId('new-send-watti-33').click();
   const dialog = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Send WhatsApp', exact: true }) });
   await expect(dialog).toBeVisible({ timeout: 20_000 });
