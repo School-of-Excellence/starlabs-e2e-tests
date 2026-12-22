@@ -12,13 +12,18 @@
 // title and description; Cancel writes nothing; Update does `updateDoc({title, description})` on the row's
 // `docid` and nothing else (onEdit / onUpdate). VA4 is the negative control: it is never edited.
 //
+// 2026-12-22 — templates page redesign (starlabs-angular specs/journals/2026-12-22-pull-participant-videoask.md): the create
+// form (with its Event select) opens from "New Video Ask" (ava-new), and the table lists one tab at a time: Active,
+// Inactive or Archived (archived wins, then `active`). CN-43 now checks each tab's count against the collection and the
+// Active tab's rows; CN-44 / CN-48 open the Inactive tab, where VA3 (seeded inactive) lives.
+//
 // Hooks: prefix `ava` (content/arena-video-ask-input/arena-video-ask-input.component.html). The Edit hooks
 // ava-btn-011 (pencil), ava-inp-013 (title), ava-txt-014 (description), ava-btn-015 (Cancel), ava-btn-016
 // (Update) landed with Dharshan's edit option, so the hub-ahead guard skips this file on older app branches.
 import { test, expect } from '@playwright/test';
 import { contentIds, contentText, installContentStubs, loginAsContentAdmin, resetVideoAskActives, resetVideoAskTexts } from './support/content';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
-import { countWhere, getDoc, pollUntil } from '../queue/support/firestore-admin';
+import { countWhere, getDoc, pollUntil, queryWhere } from '../queue/support/firestore-admin';
 import { ROW, openSelect, showAllRows } from './support/ui';
 
 test.describe('Content — /createarenavideoasktemplate (real UI, anti-circular)', () => {
@@ -38,19 +43,28 @@ test.describe('Content — /createarenavideoasktemplate (real UI, anti-circular)
   // ===========================================================================================
   // CN-43 — event select == events + "None"; rows == arenavideoask count
   // ===========================================================================================
-  test('CN-43 the event select offers every event plus None, and rows == arenavideoask count', async ({ page }) => {
-    // [ASSERT] select options: one per `event collection` doc + the literal "None" (html:10).
-    await openSelect(page, page.locator('mat-form-field').filter({ hasText: 'Select Event' }).locator('mat-select'));
+  test('CN-43 the event select offers every event plus None, and each tab lists its share of arenavideoask', async ({ page }) => {
+    // [ASSERT] select options: one per `event collection` doc + the literal "None". The select is in the create form.
+    await page.getByTestId('ava-new').click();
+    await expect(page.getByTestId('ava-create')).toBeVisible();
+    await openSelect(page, page.getByTestId('ava-msel-001'));
     const options = page.locator('.cdk-overlay-pane mat-option');
     const expectedEvents = await countWhere('event collection');
     await expect(options, 'CN-43: events + None').toHaveCount(expectedEvents + 1);
     await expect(options.filter({ hasText: /^\s*None\s*$/ }), 'CN-43: the None option').toHaveCount(1);
     await page.keyboard.press('Escape');
 
-    // [ASSERT] rows: the table streams the whole collection (default page size is 5 — widen first).
+    // [ASSERT] tabs: every doc is in exactly one tab (archived, else active / inactive), counted independently here.
+    const docs = await queryWhere('arenavideoask', []);
+    const n = { active: 0, inactive: 0, archived: 0 };
+    for (const d of docs) n[d['archived'] === true ? 'archived' : d['active'] === true ? 'active' : 'inactive']++;
+    expect(n.active + n.inactive + n.archived, 'CN-43: the three tabs cover the collection').toBe(await countWhere('arenavideoask'));
+    await expect(page.getByTestId('ava-tab-active'), 'CN-43: Active count').toHaveText(`Active (${n.active})`, { timeout: 30_000 });
+    await expect(page.getByTestId('ava-tab-inactive'), 'CN-43: Inactive count').toHaveText(`Inactive (${n.inactive})`);
+    await expect(page.getByTestId('ava-tab-archived'), 'CN-43: Archived count').toHaveText(`Archived (${n.archived})`);
+    // [ASSERT] rows: the default (Active) tab lists exactly the active templates (default page size is 5 — widen first).
     await showAllRows(page);
-    const expectedRows = await countWhere('arenavideoask');
-    await expect(page.locator(ROW), 'CN-43: one row per `arenavideoask` doc').toHaveCount(expectedRows, { timeout: 30_000 });
+    await expect(page.locator(ROW), 'CN-43: one row per active template').toHaveCount(n.active, { timeout: 30_000 });
   });
 
   // ===========================================================================================
@@ -62,6 +76,7 @@ test.describe('Content — /createarenavideoasktemplate (real UI, anti-circular)
     expect((await getDoc('arenavideoask', contentIds.VA3))!.active, 'CN-44: VA3 starts inactive').toBe(false);
     expect((await getDoc('arenavideoask', contentIds.VA4))!.active, 'CN-44: VA4 starts active').toBe(true);
 
+    await page.getByTestId('ava-tab-inactive').click();   // VA3 is seeded inactive
     await showAllRows(page);
     const va3 = page.locator(ROW).filter({ hasText: contentText.videoAsk(3) });
     await expect(va3).toHaveCount(1, { timeout: 30_000 });
@@ -117,6 +132,7 @@ test.describe('Content — /createarenavideoasktemplate (real UI, anti-circular)
     const newTitle = `${contentText.videoAsk(3)} edited`;
     const newDescription = 'CN-48 edited description';
 
+    await page.getByTestId('ava-tab-inactive').click();   // VA3 is seeded inactive
     await showAllRows(page);
     const va3 = page.locator(ROW).filter({ hasText: contentText.videoAsk(3) });
     await expect(va3).toHaveCount(1, { timeout: 30_000 });
