@@ -37,7 +37,7 @@ import {
   resetParticipantWorkshopP0, stampParticipantWorkshopP0Completed, stampParticipantWorkshopP0TextAssignment, wsP0AssignmentAnswer,
   setupOverviewShape, teardownOverviewShape, setupZoomRecordingWatch,
   setupChatGroupPrecondition, teardownChatGroupPrecondition, giveP1LoginRef, chatGroupMembers,
-  wsProfileIds, seedWatiConfig, clearWatiConfig, captureWorkshopProgressSend, pickWatiTemplate,
+  wsProfileIds, seedWatiConfig, clearWatiConfig, captureWorkshopProgressSend, pickWatiTemplate, sendWatiMessage, WATI_DIALOG_TITLE,
   enrollLateNewUsers, clearLateEnrollees, wsLatePeople,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
@@ -752,7 +752,7 @@ test.describe('Workshop dashboard — Communication dialog hands off to the side
     await expect(dialog.getByTestId('wdash-comm-send-whatsapp'), 'WDC-07: WhatsApp enabled for a person with a phone').toBeEnabled();
     await dialog.getByTestId('wdash-comm-send-whatsapp').click();
     await expect(dialogs, 'WDC-07: the WhatsApp composer opens above the dialog').toHaveCount(2, { timeout: 20_000 });
-    await expect(dialogs.last().getByRole('heading', { name: 'Send Message' })).toBeVisible({ timeout: 20_000 });
+    await expect(dialogs.last().getByRole('heading', { name: WATI_DIALOG_TITLE })).toBeVisible({ timeout: 20_000 });
     await dialogs.last().locator('button.close-btn').first().click();
     await expect(dialogs, 'WDC-07: dismissed without sending').toHaveCount(1, { timeout: 15_000 });
 
@@ -807,9 +807,9 @@ test.describe('Workshop dashboard — WhatsApp send carries the profileid', () =
 
     await dialog.getByTestId('wdash-comm-send-whatsapp').click();
     const composer = page.getByRole('dialog').last();
-    await expect(composer.getByRole('heading', { name: 'Send Message' })).toBeVisible({ timeout: 20_000 });
+    await expect(composer.getByRole('heading', { name: WATI_DIALOG_TITLE })).toBeVisible({ timeout: 20_000 });
     await pickWatiTemplate(page, composer);
-    await composer.getByTestId('sen-send-whats-app-14').click();
+    await sendWatiMessage(composer);   // sen-send-whats-app-14, then the redesigned dialog's own question
 
     await expect.poll(sent, { message: 'WDC-14: the screen posts the bulk WhatsApp send', timeout: 30_000 }).not.toBeNull();
     const body = sent();

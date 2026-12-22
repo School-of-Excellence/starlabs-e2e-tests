@@ -1858,9 +1858,9 @@ export async function clearWatiConfig(): Promise<void> {
 
 /**
  * Answer the dialog's template request with one UTILITY template, and capture the bulk-send POST the
- * screen makes to `workshopprogressmessage`. On the emulator project that function's URL resolves to ''
- * (the project is not in the screens' URL maps), so the POST goes to the app's own origin — it is
- * matched by its body, never by URL, and answered here so nothing is sent anywhere.
+ * screen makes to `workshopprogressmessage`. Where that POST goes depends on the machine: the senders read
+ * environment.development, which is the emulator's copy in CI but may be a REAL project on a developer's Mac. So it is
+ * matched by its body, never by URL, and answered here: never press Send in a test without this.
  */
 export async function captureWorkshopProgressSend(page: Page): Promise<() => any | null> {
   let captured: any = null;
@@ -1935,10 +1935,57 @@ export function readXlsxRows(file: string): (string | number)[][] {
   return rows;
 }
 
+// Four new users for the Send WhatsApp dialog (2026-12-22; whatsapp-send-result.spec.ts, WSR-*). Own docs, so no other case's
+// people change: two who get the message, one on delivery hold, one without a phone number.
+const whatsappPerson = (key: string, name: string, phone: string) => ({ id: `${RUN}_wsr_${key}`, name: `${name} ${RUN}`, phone });
+export const wsWhatsappPeople = {
+  ASHA: whatsappPerson('asha', 'WSR Asha', '9999900021'),
+  BALA: whatsappPerson('bala', 'WSR Bala', '9999900022'),
+  HELD: whatsappPerson('held', 'WSR Chitra', '9999900023'),
+  NO_PHONE: whatsappPerson('nophone', 'WSR Dev', ''),
+};
+
+export async function seedWhatsappPeople(): Promise<void> {
+  const admin = seed.initAdmin();
+  const db = admin.firestore();
+  const tag = { testrunid: RUN, _testdata: true };
+  const { HELD } = wsWhatsappPeople;
+  await Promise.all([
+    ...Object.values(wsWhatsappPeople).map(p => db.collection('new_user_data').doc(p.id).set({
+      docid: p.id, name: p.name, email: `${p.id}@example.com`, phonenumber: p.phone, countryCode: '+91',
+      enable: true, created: admin.firestore.Timestamp.now(), tags: [], ...tag })),
+    db.collection('profile_data').doc(HELD.id).set({ profileid: HELD.id, deliveryonhold: true, ...tag }),
+  ]);
+}
+
+export async function clearWhatsappPeople(): Promise<void> {
+  const db = seed.initAdmin().firestore();
+  await Promise.all([
+    ...Object.values(wsWhatsappPeople).map(p => db.collection('new_user_data').doc(p.id).delete().catch(() => undefined)),
+    db.collection('profile_data').doc(wsWhatsappPeople.HELD.id).delete().catch(() => undefined),
+  ]);
+}
+
+/** The WhatsApp dialog's title: "Send WhatsApp" since the redesign of 2026-12-22, "Send Message" on branches without it. */
+export const WATI_DIALOG_TITLE = /^\s*Send (WhatsApp|Message)\s*$/;
+
+const isNewWatiDialog = async (composer: Locator) => (await composer.getByRole('heading', { name: 'Send WhatsApp', exact: true }).count()) > 0;
+
 /** Pick the stubbed template in SendmessagesComponent (the list arrives after the in-browser WATI answers). */
 export async function pickWatiTemplate(page: Page, composer: Locator): Promise<void> {
+  if (await isNewWatiDialog(composer)) {
+    await composer.locator('button.wm-t-pick').filter({ hasText: wsWatiTemplate }).click();
+    return;
+  }
   await composer.locator('mat-select[formcontrolname="templateName"]').click();
   await page.locator('mat-option').filter({ hasText: wsWatiTemplate }).click();
+}
+
+/** Press Send. The redesigned dialog asks once more before anything goes out; the old one sends at once. */
+export async function sendWatiMessage(composer: Locator): Promise<void> {
+  const asks = await isNewWatiDialog(composer);
+  await composer.locator('[data-testid="sen-send-whats-app-14"]').click();
+  if (asks) await composer.locator('[data-testid="sen-confirm-send"]').click();
 }
 
 // =================================================================================================

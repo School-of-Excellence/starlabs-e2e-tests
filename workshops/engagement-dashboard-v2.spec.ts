@@ -17,7 +17,7 @@ import { test, expect, Page, Locator } from '@playwright/test';
 import { readFileSync } from 'fs';
 import {
   installWshopStubs, loginAsWshopAdmin, wsEd2, seedEd2World, clearEd2World, ed2Oracle, readCsvRows,
-  seedWatiConfig, clearWatiConfig, captureWorkshopProgressSend, pickWatiTemplate,
+  seedWatiConfig, clearWatiConfig, captureWorkshopProgressSend, pickWatiTemplate, sendWatiMessage, WATI_DIALOG_TITLE,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 
@@ -594,7 +594,7 @@ test.describe('Engagement dashboard v2 — send from the side panel', () => {
     // WhatsApp -> SendmessagesComponent; its header x closes it.
     await whatsapp.click();
     await expect(dialogs, 'ED2-11: the WhatsApp composer opens').toHaveCount(1, { timeout: 20_000 });
-    await expect(dialogs.last().getByRole('heading', { name: 'Send Message' })).toBeVisible({ timeout: 20_000 });
+    await expect(dialogs.last().getByRole('heading', { name: WATI_DIALOG_TITLE })).toBeVisible({ timeout: 20_000 });
     await dialogs.last().locator('button.close-btn').first().click();
     await expect(dialogs, 'ED2-11: dismissed without sending').toHaveCount(0, { timeout: 15_000 });
     // Notification -> AhNotificationComponent (disableClose) — its header x.
@@ -623,10 +623,10 @@ test.describe('Engagement dashboard v2 — send from the side panel', () => {
     await expect(panel.getByTestId('ed2-person'), 'ED2-12: only Asha is listed').toHaveCount(1);
 
     await panel.getByTestId('ed2-send-whatsapp').click();
-    const composer = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: 'Send Message' }) });
+    const composer = page.getByRole('dialog').filter({ has: page.getByRole('heading', { name: WATI_DIALOG_TITLE }) });
     await expect(composer).toBeVisible({ timeout: 20_000 });
     await pickWatiTemplate(page, composer);
-    await composer.getByTestId('sen-send-whats-app-14').click();
+    await sendWatiMessage(composer);   // sen-send-whats-app-14, then the redesigned dialog's own question
 
     await expect.poll(sent, { message: 'ED2-12: the screen posts the bulk WhatsApp send', timeout: 30_000 }).not.toBeNull();
     const body = sent();

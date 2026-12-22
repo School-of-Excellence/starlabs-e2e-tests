@@ -14,7 +14,7 @@ import { test, expect } from '@playwright/test';
 import {
   wsAddIds, wsAddNames, installWshopStubs, loginAsWshopAdmin, resetNewUserTags,
   seedConvertedNewUser, clearConvertedNewUser,
-  seedWatiConfig, clearWatiConfig, captureWorkshopProgressSend, pickWatiTemplate,
+  seedWatiConfig, clearWatiConfig, captureWorkshopProgressSend, pickWatiTemplate, sendWatiMessage, WATI_DIALOG_TITLE,
 } from './support/wshop';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 import { getDoc, pollUntil } from '../queue/support/firestore-admin';
@@ -225,9 +225,9 @@ test.describe('Workshops — new users profile (real UI, anti-circular)', () => 
       await page.getByTestId('new-toggle-comm-31').click();
       await page.getByTestId('new-send-watti-33').click();
       const composer = page.getByRole('dialog').last();
-      await expect(composer.getByRole('heading', { name: 'Send Message' })).toBeVisible({ timeout: 20_000 });
+      await expect(composer.getByRole('heading', { name: WATI_DIALOG_TITLE })).toBeVisible({ timeout: 20_000 });
       await pickWatiTemplate(page, composer);
-      await composer.getByTestId('sen-send-whats-app-14').click();
+      await sendWatiMessage(composer);   // sen-send-whats-app-14, then the redesigned dialog's own question
 
       await expect.poll(sent, { message: 'WS-63: the screen posts the bulk WhatsApp send', timeout: 30_000 }).not.toBeNull();
       const body = sent();
