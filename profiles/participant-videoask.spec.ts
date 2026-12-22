@@ -83,7 +83,8 @@ test.describe('Profiles — participant videoask (real UI)', () => {
 
   const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const exactly = (s: string) => new RegExp(`^\\s*${esc(s)}\\s*$`);
-  const answersText = (n: number) => new RegExp(`^\\s*${n} answers?\\b`);
+  // "7 answers" is followed directly by the "Live" badge ("7 answersLive"), so no \b after "answers".
+  const answersText = (n: number) => new RegExp(`^\\s*${n} answers?(?=$|\\s|·|Live)`);
 
   const answerRows = (page: Page) => page.getByTestId('pva-answer-row');
 

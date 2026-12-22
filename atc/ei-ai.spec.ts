@@ -80,7 +80,12 @@ test.describe('ATC — EI AI (real UI, emulator only)', () => {
     const participant = page.getByTestId('patc-participant');
     await expect(participant).toHaveAttribute('aria-disabled', 'false', { timeout: 45_000 });
     await pickOptions(page, participant, [NAME.eia], false);
-    await page.locator('[data-testid^="atco-draft-select-"]').first().click({ timeout: 30_000 });
+    // The picker lists this participant's drafts unsorted (server order + unsynced local ones), so .first() could
+    // open a non-AI draft. Continue the card carrying the "AI ATC draft" badge; if none shows, EIA-02's draft
+    // never reached the server and this fails here, not later at the AI section.
+    const aiDraft = page.locator('.atco-card').filter({ hasText: 'AI ATC draft' });
+    await expect(aiDraft, 'EIA-02 left exactly one AI draft for this participant').toHaveCount(1, { timeout: 30_000 });
+    await aiDraft.locator('[data-testid^="atco-draft-select-"]').click();
     await expect(page.getByTestId('patc-ai-section'), 'restored from the draft').toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('patc-ai-areas')).toContainText('Sleep');
     await expect(page.getByTestId('patc-ai-summary')).toContainText(`AI summary for ${RUN}`);
