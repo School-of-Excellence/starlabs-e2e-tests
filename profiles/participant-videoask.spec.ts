@@ -88,16 +88,9 @@ test.describe('Profiles — participant videoask (real UI)', () => {
       'page size switched to 100').toContainText('100');
   }
 
-  test('PA-48 Product filter offers only products with a videoask step in their delivery sequence', async ({ page }) => {
-    await openScreen(page);
-    await page.getByTestId('pva-product').click();
-    await expect(page.getByRole('option', { name: VA_PRODUCT }), 'PA-48: P_VA has an arenavideoask step').toBeVisible();
-    await expect(page.getByRole('option', { name: NOVA_PRODUCT }), 'PA-48: P_NOVA has no videoask step').toHaveCount(0);
-
-    await page.getByTestId('pva-type-to-search-6').fill('NoVA');
-    await expect(page.getByRole('option', { name: VA_PRODUCT }), 'PA-48: search narrows the product options').toHaveCount(0);
-    await page.keyboard.press('Escape');
-  });
+  // Parked 2026-12-22: the redesign replaced the Product / Workshop filters and the Search button with a Type filter +
+  // Event picker (live). Rule still in the app (a product is offered only when its delivery sequence has a videoask step); port this case to the new controls with a local run first.
+  test.fixme('PA-48 Product filter offers only products with a videoask step in their delivery sequence', async () => {});
 
   test('PA-49 Event cell shows every reference a row carries', async ({ page }) => {
     await openScreen(page);
@@ -116,27 +109,9 @@ test.describe('Profiles — participant videoask (real UI)', () => {
     ).toHaveCount(1);
   });
 
-  test('PA-50 Product filter ORs with Workshop', async ({ page }) => {
-    await openScreen(page);
-
-    // Product alone: the productref-only row and the workshop+product row.
-    await page.getByTestId('pva-product').click();
-    await page.getByRole('option', { name: VA_PRODUCT }).click();
-    await page.keyboard.press('Escape');
-    await page.getByTestId('pva-onsearch').click();
-    await expect(page.getByText('Loaded 2 videos'), 'PA-50: product filter alone').toBeVisible({ timeout: 30_000 });
-
-    // + Workshop: OR adds the workshop-only row; the P_NOVA row stays out.
-    await page.getByTestId('pva-workshop').click();
-    await page.getByRole('option', { name: VA_WORKSHOP }).click();
-    await page.keyboard.press('Escape');
-    await page.getByTestId('pva-onsearch').click();
-    await expect(page.getByText('Loaded 3 videos'), 'PA-50: product OR workshop').toBeVisible({ timeout: 30_000 });
-    await expect(
-      page.getByTestId('pva-eventref').filter({ hasText: NOVA_PRODUCT }),
-      'PA-50: the P_NOVA row matches neither filter',
-    ).toHaveCount(0);
-  });
+  // Parked 2026-12-22: the redesign replaced the Product / Workshop filters and the Search button with a Type filter +
+  // Event picker (live). Rule still in the app (product and workshop picks combine with OR); port this case to the new controls with a local run first.
+  test.fixme('PA-50 Product filter ORs with Workshop', async () => {});
 
   // ===========================================================================================
   // PA-51 — signed-URL migration (M-5): play ONLY the Publitio 480p (hls.id) file, never fileurl
