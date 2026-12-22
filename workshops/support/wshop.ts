@@ -1858,7 +1858,7 @@ export async function clearWatiConfig(): Promise<void> {
 
 /**
  * Answer the dialog's template request with one UTILITY template, and capture the bulk-send POST the
- * screen makes to `workshopprogressmessage`. Where that POST goes depends on the machine: the senders read
+ * screen makes to `workshopprogressmessage`. Where that POST goes depends on the machine and the branch: older senders read
  * environment.development, which is the emulator's copy in CI but may be a REAL project on a developer's Mac. So it is
  * matched by its body, never by URL, and answered here: never press Send in a test without this.
  */
@@ -1964,6 +1964,30 @@ export async function clearWhatsappPeople(): Promise<void> {
     ...Object.values(wsWhatsappPeople).map(p => db.collection('new_user_data').doc(p.id).delete().catch(() => undefined)),
     db.collection('profile_data').doc(wsWhatsappPeople.HELD.id).delete().catch(() => undefined),
   ]);
+}
+
+/** Delivery hold as a new user's details dialog saves it: on the new user, not on a profile. */
+export async function holdWhatsappPerson(id: string, onHold: boolean): Promise<void> {
+  await seed.initAdmin().firestore().collection('new_user_data').doc(id).set({ deliveryonhold: onHold }, { merge: true });
+}
+
+/** More people than fit in one request to the send function (200). All of them carry the same words in their name. */
+export const wsWhatsappCrowd = { name: 'WSR Crowd', size: 203 };
+const crowdIds = Array.from({ length: wsWhatsappCrowd.size }, (_, i) => `${RUN}_wsr_crowd_${i}`);
+
+export async function seedWhatsappCrowd(): Promise<void> {
+  const admin = seed.initAdmin();
+  const db = admin.firestore(), batch = db.batch();
+  crowdIds.forEach((id, i) => batch.set(db.collection('new_user_data').doc(id), {
+    docid: id, name: `${wsWhatsappCrowd.name} ${String(i + 1).padStart(3, '0')}`, email: `${id}@example.com`, phonenumber: String(9999800000 + i),
+    countryCode: '+91', enable: true, created: admin.firestore.Timestamp.now(), tags: [], testrunid: RUN, _testdata: true }));
+  await batch.commit();
+}
+
+export async function clearWhatsappCrowd(): Promise<void> {
+  const db = seed.initAdmin().firestore(), batch = db.batch();
+  crowdIds.forEach(id => batch.delete(db.collection('new_user_data').doc(id)));
+  await batch.commit();
 }
 
 /** The WhatsApp dialog's title: "Send WhatsApp" since the redesign of 2026-12-22, "Send Message" on branches without it. */

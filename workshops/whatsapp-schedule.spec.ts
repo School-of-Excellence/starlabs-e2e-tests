@@ -3,7 +3,7 @@
 // is stored on our side; scheduling goes through the send function, the list is read straight from WATI).
 //
 // Hooks: `sen-when-*` (the strip in New-Workshop/workshop-dashboard/sendmessages) and `wsc-*` (New-Workshop/whatsapp-scheduled,
-// the button and the list; it also sits in the workshop dashboard's Communication dialog).
+// the button and the list; it also sits in the workshop dashboard's Communication dialog and in the header of /workshops).
 // Its own file: the hub-ahead guard (scripts/readiness/landed-specs.cjs) skips it on app branches without the feature.
 //
 // NOTHING LEAVES THE BROWSER: the request to the function is caught by its body, never by its URL, and answered here. WATI is an
@@ -21,6 +21,8 @@
 //   WSS-05  Cancel asks first. WATI says no: the message is still there, and says so. Then yes: gone, also while WATI still lists it.
 //   WSS-06  Refused: the reason, and nothing lost. The function of before the feature. WATI's list can't be read: nothing is asked.
 //   WSS-07  The same list on the workshop dashboard's Communication dialog, above its table.
+//   WSS-10  The same button and list on /workshops, before More and Create workshop, for people on one of the access lists.
+//           [NEGATIVE CONTROL] someone who opens the screen but is on none of them has no button.
 //   WSS-09  Closed while it is on its way and opened again: the same message is not handed over a second time.
 //   WSS-08  The function's REAL code, WATI recorded: schedule and cancel, each from the screen.
 //           Skipped while the cloud function checkout has no components/whatsapp-schedule.js.
@@ -29,7 +31,7 @@ import * as path from 'path';
 import { createRequire } from 'module';
 import { test, expect, Page, Locator } from '@playwright/test';
 import {
-  installWshopStubs, loginAsWshopAdmin, seedWatiConfig, clearWatiConfig, wsIds, wsWatiEndpoint,
+  installWshopStubs, loginAsWshopAdmin, loginAsWshopLimited, seedWatiConfig, clearWatiConfig, wsIds, wsWatiEndpoint,
   wsWhatsappPeople, seedWhatsappPeople, clearWhatsappPeople,
 } from './support/wshop';
 import { CF_ROOT } from './support/cf-workshop';
@@ -382,6 +384,41 @@ test.describe('Workshops — a WhatsApp message that goes out later', () => {
     await expect(list, 'WSS-07: Escape closes the list first').toHaveCount(0);
     await expect(dialog).toBeVisible();
   });
+
+  test('WSS-10 the same button and list in the header of /workshops', async ({ page }) => {
+    const stop = broadcast('wss from workshops', tomorrow(9), { people: 41 });
+    w.wati.list = [stop, broadcast('wss evening', tomorrow(18))];
+    await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+    const open = page.getByTestId('wsc-open'), list = page.getByTestId('wsc-panel');
+    await expect(page.getByTestId('wsc-count')).toHaveText('2', { timeout: 45_000 });
+    const [scheduled, more, create] = await Promise.all([open, page.getByTestId('wor-actions-menu'), page.getByTestId('wor-route-6')].map(b => b.boundingBox()));
+    expect(scheduled!.x, 'WSS-10: before More').toBeLessThan(more!.x);
+    expect(more!.x, 'WSS-10: and before Create workshop').toBeLessThan(create!.x);
+    expect(w.fn.asked, 'WSS-10: showing the number asks the function nothing').toHaveLength(0);
+
+    await open.click();
+    await expect(message(list, 'wss from workshops')).toContainText('41 people');
+    w.fn.answer = async () => { w.wati.list = w.wati.list!.filter(b => b !== stop); return { body: { ok: true, state: 'out', reason: '' } }; };
+    await message(list, 'wss from workshops').getByTestId('wsc-cancel').click();
+    await message(list, 'wss from workshops').getByTestId('wsc-cancel-yes').click();
+    await expect(message(list, 'wss from workshops')).toHaveCount(0);
+    await expect(page.getByTestId('wsc-count')).toHaveText('1');
+    expect(w.fn.asked.map(b => [b.action, b.id])).toEqual([['cancel', stop.id]]);
+    await page.getByRole('heading', { name: 'Workshops', exact: true }).click();
+    await expect(list, 'WSS-10: a click beside it closes the list').toHaveCount(0);
+  });
+});
+
+test('WSS-10 [NEGATIVE CONTROL] on none of the access lists: /workshops opens without the button', async ({ page }) => {
+  await installWshopStubs(page);
+  const w = await standIns(page);
+  w.wati.list = [broadcast('wss not for you', tomorrow(9))];
+  await loginAsWshopLimited(page);
+  await page.goto('/workshops', { waitUntil: 'domcontentloaded' });
+  await expect(page.getByTestId('wor-actions-menu')).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByTestId('wor-glance-live'), 'the list has loaded').toBeVisible({ timeout: 45_000 });
+  await expect(page.getByTestId('wsc-open')).toHaveCount(0);
+  expect(w.wati.reads, 'WSS-10: and WATI is not asked').toBe(0);
 });
 
 const CODE = path.join(CF_ROOT, 'functions', 'components', 'whatsapp-schedule.js');
