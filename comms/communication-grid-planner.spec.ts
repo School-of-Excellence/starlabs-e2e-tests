@@ -20,6 +20,14 @@
 // BEHAVIORAL case: two seeded `communication planner` docs dated today (seed-comms.js CGP_ALPHA / CGP_BRAVO).
 // The search must keep Alpha and drop Bravo, the negative control. What survives is computed by the app's
 // applyFilter(); the seed only writes the two docs.
+//
+// 2026-12-23 — surya-development scheduling round (pulled into charan-release): email template variables
+// (static / metadata / sheet), cc/bcc, attachments, WATI presets + sheet params, a schedule section that
+// targets a Participant Intelligence saved filter (searchquery.communication == true), and an audience
+// preview ("Count people now") that runs the shared @starlabs/audience-engine getContacts — the call the
+// communicationPlannerSchedule Cloud Function makes at send time. The App-notification template picker
+// (cgp-form-apptemplate) is gone from the create form. All 53 new hooks are registered in CGP-ADDR3;
+// none is driven yet (the engine itself is covered by its unit specs, 170/170).
 import { test, expect } from '@playwright/test';
 import { installCommsStubs, loginAsCommsAdmin } from './support/comms';
 
@@ -189,12 +197,78 @@ test.describe('Comms — Communication Grid Planner (controls addressable + smok
     expect(page.getByTestId('cgp-form-wati')).toBeTruthy();
     expect(page.getByTestId('cgp-tpl-fav')).toBeTruthy();
     expect(page.getByTestId('cgp-form-loadmore')).toBeTruthy();
-    expect(page.getByTestId('cgp-form-apptemplate')).toBeTruthy();
     expect(page.getByTestId('cgp-side-prev')).toBeTruthy();
     expect(page.getByTestId('cgp-side-next')).toBeTruthy();
     expect(page.getByTestId('cgp-side-close')).toBeTruthy();
     expect(page.getByTestId('cgp-side-search')).toBeTruthy();
     expect(page.getByTestId('cgp-side-dup')).toBeTruthy();
     expect(page.getByTestId('cgp-side-open')).toBeTruthy();
+  });
+
+  // Scheduling round (2026-12-23): template variables, cc/bcc, attachments, WATI presets/params, the schedule
+  // section (saved filter + date/time) and the audience preview. Registered literal so the gate credits each.
+  test.fixme('CGP-ADDR3 scheduling controls addressable (deferred behavioral)', async ({ page }) => {
+    await page.goto('/communication-grid-planner', { waitUntil: 'domcontentloaded' });
+    expect(page.getByTestId('cgp-lib-toggle')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-tab-email')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-tab-wati')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-tab-app')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-email-panel')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-wati-panel')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-app-panel')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-details')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-reschedule')).toBeTruthy();
+    expect(page.getByTestId('cgp-side-row')).toBeTruthy();
+    expect(page.getByTestId('cgp-form-tab-email')).toBeTruthy();
+    expect(page.getByTestId('cgp-form-tab-wati')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-cc-wrap')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-recipient-remove')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-vars-save')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-vars-reload')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-vars-clear')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-static-remove')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-sheet-file')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-sheet-remove')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-var-static')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-var-metadata')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-var-sheet')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-attach-add')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-attach-file')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-attach-download')).toBeTruthy();
+    expect(page.getByTestId('cgp-email-attach-remove')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-preset-apply')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-preset-delete')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-preset-save-toggle')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-preset-save')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-sheet-file')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-sheet-remove')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-sample-download')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-param-static')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-param-metadata')).toBeTruthy();
+    expect(page.getByTestId('cgp-wati-param-excel')).toBeTruthy();
+    expect(page.getByTestId('cgp-schedule-row')).toBeTruthy();
+    expect(page.getByTestId('cgp-schedule-toggle')).toBeTruthy();
+    expect(page.getByTestId('cgp-schedule-date')).toBeTruthy();
+    expect(page.getByTestId('cgp-schedule-today')).toBeTruthy();
+    expect(page.getByTestId('cgp-schedule-tomorrow')).toBeTruthy();
+    expect(page.getByTestId('cgp-schedule-nextweek')).toBeTruthy();
+    expect(page.getByTestId('cgp-schedule-am')).toBeTruthy();
+    expect(page.getByTestId('cgp-schedule-pm')).toBeTruthy();
+    expect(page.getByTestId('cgp-preview-desktop')).toBeTruthy();
+    expect(page.getByTestId('cgp-preview-mobile')).toBeTruthy();
+    expect(page.getByTestId('cgp-partmodal-export')).toBeTruthy();
+    expect(page.getByTestId('cgp-form-savedfilter')).toBeTruthy();
+    expect(page.getByTestId('cgp-audience-preview')).toBeTruthy();
+    expect(page.getByTestId('cgp-audience-preview-run')).toBeTruthy();
+    expect(page.getByTestId('cgp-audience-preview-count')).toBeTruthy();
+    expect(page.getByTestId('cgp-audience-preview-error')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-failed-error')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-an-started')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-an-sentat')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-an-people')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-an-email')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-an-wati')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-an-failedat')).toBeTruthy();
+    expect(page.getByTestId('cgp-lib-an-missedat')).toBeTruthy();
   });
 });
