@@ -125,6 +125,9 @@ test.describe('participant-videoask — interactive controls addressable + mount
     expect(page.getByTestId('pvr-ph-question')).toBeTruthy();
     expect(page.getByTestId('pvr-ph-question-video')).toBeTruthy();
     expect(page.getByTestId('pvr-ph-seek')).toBeTruthy();
+    expect(page.getByTestId('pvr-loading')).toBeTruthy();
+    expect(page.getByTestId('pvr-seekflash')).toBeTruthy();
+    expect(page.getByTestId('pvr-vaname')).toBeTruthy();
     expect(page.getByTestId('pvr-ph-sheet')).toBeTruthy();
     expect(page.getByTestId('pvr-ph-sheet-backdrop')).toBeTruthy();
     expect(page.getByTestId('pvr-ph-sheet-done')).toBeTruthy();

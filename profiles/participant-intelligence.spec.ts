@@ -1142,3 +1142,12 @@ test.fixme('PI-ADDR4 transient / unseeded fetch-bar states addressable (deferred
   expect(page.getByTestId('pi-filter-queue-needs-fetch')).toBeTruthy();
   expect(page.getByTestId('pi-filter-fetch-bar')).toBeTruthy();
 });
+
+// 2026-12-23 — Surya's "For Communication" checkbox in the save / edit saved-filter dialog. It sets
+// searchquery.communication, which the communication grid planner lists as a schedulable audience.
+// The filter rules themselves moved into src/app/Participant Intelligence/audience-engine (unit 170/170);
+// this screen behaves the same. Registered here; driving the save + the planner listing is deferred.
+test.fixme('PI-ADDR5 For Communication checkbox on a saved filter addressable (deferred behavioral)', async ({ page }) => {
+  await page.goto('/participant-intelligence', { waitUntil: 'domcontentloaded' });
+  expect(page.getByTestId('pi-dlg-communication')).toBeTruthy();
+});
