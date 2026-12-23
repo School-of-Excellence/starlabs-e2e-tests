@@ -567,10 +567,13 @@ test.describe('Participant Intelligence — v5 screen against the seeded PI worl
     await row(N.SQ).getByTestId('pi-manage-rename').click();
     const prompt = page.locator('app-prompt-dialog');
     const renamed = `${N.SQ} Renamed`;
-    await prompt.locator('input').fill(renamed);
+    // the dialog has two inputs since 2026-12-23 (name + "For Communication" checkbox, saved filters only): target the name box
+    await prompt.getByRole('textbox').fill(renamed);
+    await expect(prompt.getByTestId('pi-dlg-communication'), 'PI-14: a saved filter offers For Communication').not.toBeChecked();
+    await prompt.getByTestId('pi-dlg-communication').check();
     await prompt.getByRole('button', { name: 'Rename' }).click();
-    await pollUntil(() => getDoc('searchquery', PI.SQ), (d) => d?.label === renamed,
-      { label: 'PI-14: the saved filter label is renamed', timeoutMs: 30_000 });
+    await pollUntil(() => getDoc('searchquery', PI.SQ), (d) => d?.label === renamed && d?.communication === true,
+      { label: 'PI-14: the saved filter label is renamed and it is marked for communication', timeoutMs: 30_000 });
     await expect(row(renamed)).toHaveCount(1);
 
     await tabs.nth(1).click();
