@@ -571,7 +571,8 @@ test.describe('Participant Intelligence — v5 screen against the seeded PI worl
     await prompt.getByRole('textbox').fill(renamed);
     await expect(prompt.getByTestId('pi-dlg-communication'), 'PI-14: a saved filter offers For Communication').not.toBeChecked();
     await prompt.getByTestId('pi-dlg-communication').check();
-    await prompt.getByRole('button', { name: 'Rename' }).click();
+    // the saved-filter dialog's confirm button reads "Edit" since 2026-12-23 (title "Edit saved filter")
+    await prompt.getByRole('button', { name: 'Edit', exact: true }).click();
     await pollUntil(() => getDoc('searchquery', PI.SQ), (d) => d?.label === renamed && d?.communication === true,
       { label: 'PI-14: the saved filter label is renamed and it is marked for communication', timeoutMs: 30_000 });
     await expect(row(renamed)).toHaveCount(1);
