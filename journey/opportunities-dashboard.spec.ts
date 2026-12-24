@@ -94,15 +94,15 @@ test('OPD-02 status, finance and coach filters', async ({ page }) => {
   await expect(page.getByTestId('opd-seg-clear')).toBeDisabled();
 });
 
-test('OPD-03 Eco, DFU and Installation Event', async ({ page }) => {
+test('OPD-03 Eco system, DFU and Installation Event', async ({ page }) => {
   await open(page);
   const list = page.getByTestId('opd-all'), line = page.getByTestId('opd-line');
-  await expect(line).toHaveText(['All', 'Eco', 'DFU', 'Installation Event']);
+  await expect(line).toHaveText(['All', 'Eco system', 'DFU', 'Installation Event']);
   await line.filter({ hasText: 'DFU' }).click();
   await expectNames(list, ['DFU']);                                       // DEEE is typed DFU but has its own group
   await line.filter({ hasText: 'Installation Event' }).click();
   await expectNames(list, ['INST']);
-  await line.filter({ hasText: 'Eco' }).click();
+  await line.filter({ hasText: 'Eco system' }).click();
   await expectNames(list, ACTIVE_CLEAR.filter((k) => k !== 'DFU' && k !== 'INST'));
 });
 
