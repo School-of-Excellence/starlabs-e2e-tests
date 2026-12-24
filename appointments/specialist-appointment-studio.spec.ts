@@ -7,6 +7,9 @@
 //
 // HOOK PREFIX: `sas` — the whole screen is one component (round-2 merge renamed sah-/saa-/stt-/… to sas-…).
 // Every sas-* hook is referenced literally below: driven by a case, or registered in an SAS-ADDR block.
+// 2026-12-24 (design rounds 3-4 + A&H feedback pulled into charan-release): six cards (utilisation is the line under
+// Delivered), "To close" replaces "Completion pending", No-show is its own calendar status, Utilisation tab → Specialists.
+// The seeded numbers are unchanged: summaryHours partitions the same docs the same way. New hooks: SAS-ADDR6.
 //
 // SEEDED WORLD (appointments/seed-appointments.js → seedStudio, own tag `${APPT_RUNID}sas`):
 //   actors   ah+…sas  users_roles {ah}  → A&H view (Overview · Mentors · Utilisation · Book Session · Delivery Type Details)
@@ -97,9 +100,10 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
     await openStudio(page, E.ah);
     await expect(page.getByTestId('sas-home-title'), 'SAS-01: A&H opens on the all-specialists Overview').toHaveText('Overview');
     await expect(page.getByTestId('sas-nav')).toBeVisible();
-    // The nav comes from users_roles {ah} → NAV.ah; a CW/mentor flag would give a different list.
+    // The nav comes from users_roles {ah} → NAV.ah; a CW/mentor flag would give a different list. Round 4 (2026-12-11)
+    // renamed Utilisation → Specialists.
     await expect(page.getByTestId('sas-nav-item'), 'SAS-01: the A&H nav, in order').toHaveText(
-      ['Overview', 'Mentors', 'Utilisation', 'Book Session', 'Delivery Type Details'].map((t) => new RegExp(t)),
+      ['Overview', 'Mentors', 'Specialists', 'Book Session', 'Delivery Type Details'].map((t) => new RegExp(t)),
     );
     // One view held → no View as (neither the side nav copy nor the compact one).
     await expect(page.getByTestId('sas-view-as')).toHaveCount(0);
@@ -122,7 +126,8 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
     await expect(page.getByTestId('sas-home-stats')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('sas-home-stat-available').locator('b')).toHaveText('0 min');
     await expect(page.getByTestId('sas-home-stat-delivered').locator('b')).toHaveText('0 min');
-    await expect(page.getByTestId('sas-home-stat-utilisation').locator('b')).toHaveText('0%');
+    // Round 4: utilisation is the line under Delivered, not a card of its own.
+    await expect(page.getByTestId('sas-home-stat-utilisation')).toHaveText('0% utilisation · 0 sessions');
   });
 
   // ===========================================================================================
@@ -139,14 +144,15 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
     await expect(page.getByTestId('sas-home-stat-available').locator('b'), 'SAS-03: Total = WL1 4h + WL2 2h (cw2\'s 8h window excluded)').toHaveText('6h', { timeout: 30_000 });
     await expect(page.getByTestId('sas-home-stat-booked').locator('b'), 'SAS-03: Booked = A_PEND only (ended, unmarked) — not the completed or cancelled ones').toHaveText('45 min');
     await expect(page.getByTestId('sas-home-stat-upcoming'), 'SAS-03: nothing upcoming in a past week').toHaveText('0 min upcoming · 0 sessions');
-    await expect(page.getByTestId('sas-home-stat-pending'), 'SAS-03: the pending part of Booked').toHaveText('45 min ended, needs a status update · 1 session');
+    await expect(page.getByTestId('sas-home-stat-pending'), 'SAS-03: the pending part of Booked').toHaveText('45 min to close · 1 session');
     await expect(page.getByTestId('sas-home-stat-notbooked').locator('b'), 'SAS-03: Not booked = 6h − 45m − 1h − 2h').toHaveText('2h 15m');
-    await expect(page.getByTestId('sas-home-stat-notbooked-split'), 'SAS-03: a past week has nothing still open').toHaveText('0 min still open · 2h 15m passed or unusable');
+    await expect(page.getByTestId('sas-home-stat-notbooked-split'), 'SAS-03: a past week has nothing still open').toHaveText('Not booked: 0 min still open · 2h 15m passed or unusable');
     await expect(page.getByTestId('sas-home-stat-delivered').locator('b'), 'SAS-03: Delivered = A_DONE only (not cw2\'s or the 2-weeks-ago one)').toHaveText('1h');
-    await expect(page.getByTestId('sas-home-stat-delivered')).toContainText('Marked completed · 1 session');
+    await expect(page.getByTestId('sas-home-stat-totalbooked').locator('b'), 'SAS-03: Total booked = Not delivered 45 min + Delivered 1h').toHaveText('1h 45m');
+    await expect(page.getByTestId('sas-home-stat-totalbooked')).toContainText('2 sessions');
     await expect(page.getByTestId('sas-home-stat-cancelled').locator('b'), 'SAS-03: Cancelled = the no-show + the plain cancellation').toHaveText('2h');
     await expect(page.getByTestId('sas-home-stat-cancelled')).toContainText('2 sessions, no-shows included');
-    await expect(page.getByTestId('sas-home-stat-utilisation').locator('b'), 'SAS-03: Utilisation = delivered ÷ total = 60/360').toHaveText('17%');
+    await expect(page.getByTestId('sas-home-stat-utilisation'), 'SAS-03: Utilisation = delivered ÷ total = 60/360, under Delivered').toHaveText('17% utilisation · 1 session');
 
     // [APP-COMPUTED] each appointment once: WL1 is past and held sessions → no window card, its three sessions
     // stand alone; WL2 never held one → its window card reads Unused. A_CANC2 has no window → a loose card.
@@ -160,7 +166,7 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
     const sessions = cal.getByTestId('sas-home-session');
     await expect(sessions, 'SAS-03: four sessions last week (A_OLD is another week)').toHaveCount(4);
     await expect(sessions.getByTestId('sas-home-session-status'), 'SAS-03: card labels, in time order — the no-show is named, the plain cancel is not')
-      .toHaveText(['Cancelled', 'Completed', 'Cancelled · no-show', 'Completion pending']);
+      .toHaveText(['Cancelled', 'Completed', 'Cancelled · no-show', 'To close']);
     await expect(sessions.getByTestId('sas-home-session-who')).toHaveText([E.c6, E.c1, E.c2, E.c0]);
 
     // [APP-COMPUTED] the status filter on top carries the week's counts; picking one narrows the calendar.
@@ -170,13 +176,18 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
     await expect(page.getByTestId('sas-home-calf-live').locator('.n')).toHaveText('0');
     await expect(page.getByTestId('sas-home-calf-done').locator('.n')).toHaveText('1');
     await expect(page.getByTestId('sas-home-calf-pending').locator('.n')).toHaveText('1');
-    await expect(page.getByTestId('sas-home-calf-cancel').locator('.n')).toHaveText('2');
+    // A&H feedback 2026-12-16: No-show is its own status, no longer inside Cancelled.
+    await expect(page.getByTestId('sas-home-calf-noshow').locator('.n')).toHaveText('1');
+    await expect(page.getByTestId('sas-home-calf-cancel').locator('.n')).toHaveText('1');
     await expect(page.getByTestId('sas-home-calf-unused').locator('.n')).toHaveText('1');
     await expect(page.getByTestId('sas-home-calf-cancel'), 'SAS-03: Cancelled is red when it has any').toHaveClass(/is-danger/);
     await expect(page.getByTestId('sas-home-calf-all'), 'SAS-03: Show all only while a filter is on').toHaveCount(0);
+    await expect(page.getByTestId('sas-home-calf-wait'), 'SAS-03: "Waiting for a partner" only in the slot views').toHaveCount(0);
     await page.getByTestId('sas-home-calf-cancel').click();
-    await expect(sessions.getByTestId('sas-home-session-status'), 'SAS-03: Cancelled → the two cancelled cards only').toHaveText(['Cancelled', 'Cancelled · no-show']);
+    await expect(sessions.getByTestId('sas-home-session-status'), 'SAS-03: Cancelled → the plain cancellation only (the no-show has its own filter)').toHaveText(['Cancelled']);
     await expect(windows, 'SAS-03: …and no window card').toHaveCount(0);
+    await page.getByTestId('sas-home-calf-noshow').click();
+    await expect(sessions.getByTestId('sas-home-session-status'), 'SAS-03: filters combine — Cancelled + No-show').toHaveText(['Cancelled', 'Cancelled · no-show']);
     await page.getByTestId('sas-home-calf-all').click();
     await expect(sessions).toHaveCount(4);
     await expect(windows).toHaveCount(1);
@@ -189,17 +200,18 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
     await expect(windows).toHaveCount(1);
     await page.getByTestId('sas-home-calf-all').click();
 
-    // [APP-COMPUTED] the availability list for the period: past windows are never selectable for delete.
+    // [APP-COMPUTED] the availability list for the period. Round 3 (2026-12-04): it lists only windows with time
+    // still bookable — booked and past time are left out — so a past week's list is empty, not two disabled rows.
     const avail = page.getByTestId('sas-home-avail');
-    await expect(avail.getByTestId('sas-home-avail-row')).toHaveCount(2);
-    for (const box of await avail.getByTestId('sas-home-avail-check').all()) await expect(box).toBeDisabled();
+    await expect(avail.getByTestId('sas-home-avail-empty'), 'SAS-03: nothing left to book in a past week').toBeVisible();
+    await expect(avail.getByTestId('sas-home-avail-row')).toHaveCount(0);
     await expect(avail.getByTestId('sas-home-avail-all'), 'SAS-03: nothing selectable → Select all is off').toBeDisabled();
   });
 
   // ===========================================================================================
   // SAS-04 — Past sessions: Pending = ended + attended:false + cancelled:false
   // ===========================================================================================
-  test('SAS-04 CW past sessions follow the period: All / Completed / Cancelled / Completion pending with counts; no-shows sit under Cancelled with their note', async ({ page }) => {
+  test('SAS-04 CW past sessions follow the period: All / Completed / Cancelled / To close with counts; no-shows sit under Cancelled with their note', async ({ page }) => {
     await openStudio(page, E.cw);
     const past = page.getByTestId('sas-home-past');
     const rows = past.getByTestId('sas-home-past-row');
@@ -211,16 +223,16 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
     await expect(rows, 'SAS-04: last week = A_DONE, A_CANC, A_PEND, A_CANC2 (A_OLD is two weeks ago, cw2\'s are another host)').toHaveCount(4, { timeout: 30_000 });
     await expect(past.getByTestId('sas-home-past-count')).toHaveText('4 sessions');
     await expect(page.getByTestId('sas-home-past-st').getByRole('button'), 'SAS-04: counts per status')
-      .toHaveText([/^All\s*4$/, /^Completed\s*1$/, /^Cancelled\s*2$/, /^Completion pending\s*1$/]);
+      .toHaveText([/^All\s*4$/, /^Completed\s*1$/, /^Cancelled\s*2$/, /^To close\s*1$/]);
     await expect(page.getByTestId('sas-home-past-st-cancelled'), 'SAS-04: Cancelled count is red when not zero').toHaveClass(/is-danger/);
     for (const other of [E.c3, E.c5]) await expect(past, `SAS-04: ${other} is not in cw's last week`).not.toContainText(other);
 
-    // Completion pending → only the ended unmarked session, with Update status.
+    // To close (was "Completion pending", renamed in round 4) → only the ended unmarked session, with Update status.
     await page.getByTestId('sas-home-past-st-pending').click();
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText(E.c0);
     await expect(rows.first()).toContainText('SAS Studio Review');
-    await expect(rows.first()).toContainText('Completion pending');
+    await expect(rows.first()).toContainText('To close');
     await expect(rows.first().getByTestId('sas-home-update-status')).toBeVisible();
 
     // The Delivered card opens Past on Completed.
@@ -292,7 +304,7 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
     await expect(page.getByTestId('sas-period-label')).toHaveText(weekLabel(-1));
     await expect(page.getByTestId('sas-home-stat-available').locator('b'), 'SAS-06: picker scope = cw only').toHaveText('6h', { timeout: 30_000 });
     await expect(page.getByTestId('sas-home-stat-delivered').locator('b')).toHaveText('1h');
-    await expect(page.getByTestId('sas-home-stat-utilisation').locator('b')).toHaveText('17%');
+    await expect(page.getByTestId('sas-home-stat-utilisation')).toHaveText('17% utilisation · 1 session');
 
     await page.getByTestId('sas-home-past-st-pending').click();
     const rows = page.getByTestId('sas-home-past').getByTestId('sas-home-past-row');
@@ -366,7 +378,9 @@ test.describe('Appointments — Specialist Appointment Studio (role views, hours
       const held = windows.filter({ hasText: '10:00 – 12:00' });
       await expect(held.getByTestId('sas-home-window-queue'), 'SAS-08: the reserved window names the queue').toHaveText(new RegExp(`Reserved for queue: SAS Queue ${ID.Q.replace(/_Q$/, '')} · 1 slot`));
       await expect(windows.getByTestId('sas-home-window-queue'), 'SAS-08: only WN3 is reserved (booked reservation on WN2 ignored)').toHaveCount(1);
-      const heldRow = avail.getByTestId('sas-home-avail-row').filter({ hasText: '10:00 – 12:00' });
+      // Match on the window's own time (the date cell), not the row text: since round 3 the row also lists its OPEN
+      // times, and WN1 (9–12, 9–10 booked) reads "10:00 – 12:00" there too.
+      const heldRow = avail.getByTestId('sas-home-avail-row').filter({ has: page.locator('td small', { hasText: /^10:00 – 12:00$/ }) });
       await expect(heldRow.getByTestId('sas-home-avail-queue')).toContainText('Reserved for queue: SAS Queue');
       await expect(heldRow.getByTestId('sas-home-avail-check'), 'SAS-08: a reserved window cannot be bulk-selected').toBeDisabled();
       await held.click();
@@ -458,9 +472,8 @@ test.describe('Appointments — Specialist Appointment Studio (addressable, defe
     expect(page.getByTestId('sas-home-avail-empty')).toBeTruthy();
     expect(page.getByTestId('sas-home-menu-copy')).toBeTruthy();
     expect(page.getByTestId('sas-home-past-empty')).toBeTruthy();
-    // month view per-status day counts (2026-11-24) and the product line under a past participant (needs a
-    // product the filter bar lists — the studio product is off it)
-    expect(page.getByTestId('sas-home-month-count')).toBeTruthy();
+    // the product line under a past participant (needs a product the filter bar lists — the studio product is off
+    // it). sas-home-month-count (2026-11-24 per-status day counts) is gone: round 4 draws month days as dots.
     expect(page.getByTestId('sas-home-past-product')).toBeTruthy();
     // period bar modes
     expect(page.getByTestId('sas-period-day')).toBeTruthy();
@@ -516,7 +529,7 @@ test.describe('Appointments — Specialist Appointment Studio (addressable, defe
     expect(page.getByTestId('sas-mentors-row')).toBeTruthy();
     expect(page.getByTestId('sas-mentors-team')).toBeTruthy();
     expect(page.getByTestId('sas-util-title')).toBeTruthy();
-    expect(page.getByTestId('sas-util-role')).toBeTruthy();
+    // sas-util-role is gone (round 4: the Specialists tab lists CW only, no Role filter).
     expect(page.getByTestId('sas-util-product')).toBeTruthy();
     expect(page.getByTestId('sas-util-search')).toBeTruthy();
     expect(page.getByTestId('sas-util-stats')).toBeTruthy();
@@ -580,5 +593,85 @@ test.describe('Appointments — Specialist Appointment Studio (addressable, defe
     expect(page.getByTestId('sas-window-booking')).toBeTruthy();
     expect(page.getByTestId('sas-window-delete')).toBeTruthy();
     expect(page.getByTestId('sas-window-close')).toBeTruthy();
+  });
+
+  // Design rounds 3 + 4 and the A&H feedback (starlabs-angular feature/sas-design-round-3, pulled into
+  // charan-release 2026-12-24). WHY: app journals 2026-12-04-sas-design-round-3, 2026-12-11-sas-design-round-4,
+  // 2026-12-16-sas-ah-feedback. Registered here until behavioral cases seed groups / removals / reschedules.
+  test.fixme('SAS-ADDR6 design rounds 3-4: cards, month dots, day list, groups, remove dialog, bulk-add preview addressable (deferred behavioral)', async ({ page }) => {
+    await page.goto(ROUTE, { waitUntil: 'domcontentloaded' });
+    // Overview / Home: six cards, show-by, calendar filters, month dots + day list, availability, upcoming menu, past pickers
+    expect(page.getByTestId('sas-home-remove-availability')).toBeTruthy();
+    expect(page.getByTestId('sas-avail-book')).toBeTruthy();
+    expect(page.getByTestId('sas-home-stat-totalbooked')).toBeTruthy();
+    expect(page.getByTestId('sas-home-showby')).toBeTruthy();
+    expect(page.getByTestId('sas-home-showby-time')).toBeTruthy();
+    expect(page.getByTestId('sas-home-showby-type')).toBeTruthy();
+    expect(page.getByTestId('sas-home-showby-avail')).toBeTruthy();
+    expect(page.getByTestId('sas-home-calf-wait')).toBeTruthy();
+    expect(page.getByTestId('sas-home-calf-noshow')).toBeTruthy();
+    expect(page.getByTestId('sas-home-month-dots')).toBeTruthy();
+    expect(page.getByTestId('sas-home-month-dots-more')).toBeTruthy();
+    expect(page.getByTestId('sas-home-daylist')).toBeTruthy();
+    expect(page.getByTestId('sas-home-daylist-open')).toBeTruthy();
+    expect(page.getByTestId('sas-home-daylist-close')).toBeTruthy();
+    expect(page.getByTestId('sas-home-daylist-row')).toBeTruthy();
+    expect(page.getByTestId('sas-home-daylist-empty')).toBeTruthy();
+    expect(page.getByTestId('sas-home-avail-total')).toBeTruthy();
+    expect(page.getByTestId('sas-home-avail-times')).toBeTruthy();
+    expect(page.getByTestId('sas-home-upcoming-queue')).toBeTruthy();
+    expect(page.getByTestId('sas-home-menu-reschedule')).toBeTruthy();  // menu item commented out in the app 2026-12-24 (reschedule hidden); hook kept for when it returns
+    expect(page.getByTestId('sas-home-menu-cancel')).toBeTruthy();
+    expect(page.getByTestId('sas-home-past-product-pick')).toBeTruthy();
+    expect(page.getByTestId('sas-home-past-type-pick')).toBeTruthy();
+    expect(page.getByTestId('sas-home-past-pick-clear')).toBeTruthy();
+    // A&H Mentors product filter + groups
+    expect(page.getByTestId('sas-mentors-product')).toBeTruthy();
+    expect(page.getByTestId('sas-mentors-product-clear')).toBeTruthy();
+    expect(page.getByTestId('sas-mentors-error')).toBeTruthy();
+    expect(page.getByTestId('sas-mentors-retry')).toBeTruthy();
+    expect(page.getByTestId('sas-mentors-none')).toBeTruthy();
+    expect(page.getByTestId('sas-mentors-group')).toBeTruthy();
+    expect(page.getByTestId('sas-mentors-total')).toBeTruthy();
+    // Specialists (ex-Utilisation): picker, saved specialist groups (availability_studio_filters), six cards
+    expect(page.getByTestId('sas-util-specialists')).toBeTruthy();
+    expect(page.getByTestId('sas-util-specialists-clear')).toBeTruthy();
+    expect(page.getByTestId('sas-util-groups')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-apply')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-by')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-delete')).toBeTruthy();
+    expect(page.getByTestId('sas-util-groups-error')).toBeTruthy();
+    expect(page.getByTestId('sas-util-groups-retry')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-save')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-form')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-name')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-team')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-me')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-error')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-cancel')).toBeTruthy();
+    expect(page.getByTestId('sas-util-group-confirm')).toBeTruthy();
+    expect(page.getByTestId('sas-util-stat-utilisation')).toBeTruthy();
+    expect(page.getByTestId('sas-util-booked')).toBeTruthy();
+    expect(page.getByTestId('sas-util-unutilised')).toBeTruthy();
+    expect(page.getByTestId('sas-util-noshow')).toBeTruthy();
+    // Book Session: JC-booking block + reschedule note
+    expect(page.getByTestId('sas-book-jc-blocked')).toBeTruthy();
+    expect(page.getByTestId('sas-book-reschedule')).toBeTruthy();
+    // Add availability bulk-add preview (leave-out)
+    expect(page.getByTestId('sas-add-preview-time')).toBeTruthy();
+    expect(page.getByTestId('sas-add-preview-day')).toBeTruthy();
+    expect(page.getByTestId('sas-add-preview-total')).toBeTruthy();
+    expect(page.getByTestId('sas-add-preview-reset')).toBeTruthy();
+    // Remove availability dialog
+    expect(page.getByTestId('sas-remove-dialog')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-from')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-to')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-types')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-summary')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-kept')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-kept-row')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-error')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-keep')).toBeTruthy();
+    expect(page.getByTestId('sas-remove-confirm')).toBeTruthy();
   });
 });

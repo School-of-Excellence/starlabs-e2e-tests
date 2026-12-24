@@ -252,7 +252,7 @@ test.describe('Appointments — deep: render screens (real UI, anti-circular)', 
   // ===========================================================================================
   // APPT-17 — mark-status reveals the cancellation-reason select only when un-attended
   // ===========================================================================================
-  test('APPT-17 mark-status shows the cancellation-reason select only after un-checking "Happened" (app-conditional UI)', async ({ page }) => {
+  test('APPT-17 mark-status shows the who-cancelled question only after un-checking "Happened" (app-conditional UI)', async ({ page }) => {
     // Drive the dialog from the studio's "Action Required" path-independent route: status-pending. We do
     // NOT submit (no Firestore write) — APPT-17 is a pure conditional-UI check, so it won't disturb the
     // APPT-05/06 fixtures. Use the past APSTUDIO?…no — open the dialog for a status-pending row instead.
@@ -264,18 +264,21 @@ test.describe('Appointments — deep: render screens (real UI, anti-circular)', 
     await expect(anyRow.first(), 'APPT-17: a status-pending row must exist to open the dialog').toBeVisible({ timeout: 30_000 });
     await anyRow.first().getByRole('button', { name: /Update/i }).click();
 
-    // [REAL-UI] the dialog opens with "Appointment Happened Successfully!" checked (attended=true) → the
-    // reason select is HIDDEN (*ngIf="!attended"). Assert it is absent, then un-check and assert it APPEARS
-    // — the conditional UI the component computed from the `attended` model. No submit, no write.
+    // [REAL-UI] the dialog opens with "Appointment Happened Successfully!" checked (attended=true) → the who-cancelled
+    // question is HIDDEN (*ngIf="!attended"). 2026-12-24 (sas-design-round-3 pull): it replaced the old "Select Reason"
+    // list — app-cancel-who in mode 'status', with "Participant didn't show up" first. Un-check and assert it APPEARS,
+    // and that Update Status is now blocked until who + note are given. No submit, no write.
     const happened = page.getByText('Appointment Happened Successfully!');
     await expect(happened, 'APPT-17: the mark-status dialog must open').toBeVisible({ timeout: 20_000 });
-    const reason = page.getByRole('combobox', { name: /Select Reason/i });
-    await expect(reason, 'APPT-17: the reason select is hidden while attended is checked').toHaveCount(0);
+    const noShow = page.getByTestId('csd-by-noshow');
+    await expect(noShow, 'APPT-17: the who-cancelled question is hidden while attended is checked').toHaveCount(0);
+    await expect(page.getByTestId('mas-submit-2'), 'APPT-17: attended → Update Status is free').toBeEnabled();
 
     await happened.click(); // attended → false
-    await expect(reason, 'APPT-17: un-checking "Happened" reveals the cancellation-reason select').toBeVisible({ timeout: 10_000 });
-    // The submit button stays present (the form is not blocked by a missing reason in this component).
-    await expect(page.getByRole('button', { name: /Update Status/i })).toBeVisible();
+    await expect(noShow, 'APPT-17: un-checking "Happened" reveals the who-cancelled question').toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('csd-by-ah')).toBeVisible();
+    await expect(page.getByTestId('csd-reason')).toBeVisible();
+    await expect(page.getByTestId('mas-submit-2'), 'APPT-17: not attended → Update Status waits for the answer').toBeDisabled();
 
     // Close without writing (Escape dismisses the dialog; disableClose is false here? — use Close button).
     await page.getByRole('button', { name: /^Close$/i }).click().catch(() => page.keyboard.press('Escape'));

@@ -185,7 +185,9 @@ test.describe('Journey Onboarding — dialog / non-routable components (addressa
     for (const c of controls) await expect(c.first()).toBeVisible();
   });
 
-  // schedule-dialog (prefix: jschd, 13 controls). MatDialog child.
+  // schedule-dialog (prefix: jschd, 10 controls). MatDialog child. 2026-12-24: jschd-btn-008 / -txt-009 / -btn-010
+  // (the dialog's own cancel-reason block) are gone — cancel now goes through the shared who-cancelled dialog
+  // (csd-*, appointments suite), starlabs-angular feature/sas-design-round-3 a2cfded0.
   test.fixme('jschd — schedule-dialog controls (dialog/child, driven via parent)', async ({ page }) => {
     const controls = [
       page.getByTestId('jschd-span-001'),
@@ -195,9 +197,6 @@ test.describe('Journey Onboarding — dialog / non-routable components (addressa
       page.getByTestId('jschd-div-005'),
       page.getByTestId('jschd-div-006'),
       page.getByTestId('jschd-btn-007'),
-      page.getByTestId('jschd-btn-008'),
-      page.getByTestId('jschd-txt-009'),
-      page.getByTestId('jschd-btn-010'),
       page.getByTestId('jschd-matchip-011'),
       page.getByTestId('jschd-btn-012'),
       page.getByTestId('jschd-btn-013'),
