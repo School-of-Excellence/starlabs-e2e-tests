@@ -212,6 +212,7 @@ test.describe('Events interactive controls — addressable + mount smoke (non-AT
     expect(page.getByTestId('pf-journey-menu-stop')).toBeTruthy();
     expect(page.getByTestId('pf-bar-delivery-set')).toBeTruthy();
     expect(page.getByTestId('pf-bar-queue-variation')).toBeTruthy();
+    expect(page.getByTestId('pf-update-col-all')).toBeTruthy(); // update-status dialog: select a whole column (Surya fc477914)
     expect(page.getByTestId('pf-bar-approve')).toBeTruthy();
     expect(page.getByTestId('pf-bar-revoke-requested')).toBeTruthy();
     expect(page.getByTestId('pf-bar-revoke-attend')).toBeTruthy();

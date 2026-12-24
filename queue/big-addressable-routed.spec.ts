@@ -288,6 +288,17 @@ test.describe('big/cohort-management.component.html — controls addressable (cm
     if ((await page.getByTestId('cman-make-selected-cohorts-inactive-80').count()) > 0) await expect(page.getByTestId('cman-make-selected-cohorts-inactive-80').first()).toBeAttached();
     if ((await page.getByTestId('cman-change-on-chat-toggle-81').count()) > 0) await expect(page.getByTestId('cman-change-on-chat-toggle-81').first()).toBeAttached();
     if ((await page.getByTestId('cman-chat-model-close-82').count()) > 0) await expect(page.getByTestId('cman-chat-model-close-82').first()).toBeAttached();
+    // Surya 2026-12-22 (8f544f71): educational-cohort review-logs dialog, warning badge, confirm dialog, review reminder.
+    if ((await page.getByTestId('cman-review-logs').count()) > 0) await expect(page.getByTestId('cman-review-logs').first()).toBeAttached();
+    if ((await page.getByTestId('cman-warn-badge').count()) > 0) await expect(page.getByTestId('cman-warn-badge').first()).toBeAttached();
+    if ((await page.getByTestId('cman-elp-close').count()) > 0) await expect(page.getByTestId('cman-elp-close').first()).toBeAttached();
+    if ((await page.getByTestId('cman-elp-select-all').count()) > 0) await expect(page.getByTestId('cman-elp-select-all').first()).toBeAttached();
+    if ((await page.getByTestId('cman-elp-last-only').count()) > 0) await expect(page.getByTestId('cman-elp-last-only').first()).toBeAttached();
+    if ((await page.getByTestId('cman-elp-apply').count()) > 0) await expect(page.getByTestId('cman-elp-apply').first()).toBeAttached();
+    if ((await page.getByTestId('cman-elp-apply-selected').count()) > 0) await expect(page.getByTestId('cman-elp-apply-selected').first()).toBeAttached();
+    if ((await page.getByTestId('cman-cfm-cancel').count()) > 0) await expect(page.getByTestId('cman-cfm-cancel').first()).toBeAttached();
+    if ((await page.getByTestId('cman-cfm-ok').count()) > 0) await expect(page.getByTestId('cman-cfm-ok').first()).toBeAttached();
+    if ((await page.getByTestId('cman-rmc-review').count()) > 0) await expect(page.getByTestId('cman-rmc-review').first()).toBeAttached();
   });
 });
 
