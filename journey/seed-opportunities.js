@@ -23,6 +23,16 @@
  *   DFU / INST   on a DFU journey / on DEEE (DFU type, but its own group)
  *   LOCK DEFA NONACT DISC   the other statuses                       NOCO   no coach
  *   TESTU        testuser:true, same coach → must never be counted
+ *
+ * SECOND COACH ("crowd", 60 people, OPD-16 onwards) — for what needs many people or a rare record, so the exact
+ * numbers above never move:
+ *   R1..R7       each asked for their own upgrade event (7 events; the list shows 6); six different patterns between
+ *                them; R7 has no end date                           ADDT   a ticket about an add-on, no event request
+ *   D1           finance ticket, called 3 d ago → reached           D2     cancellation ticket → not reached
+ *   V1           downgraded 150 d, upgraded 110 d                   V2     cancelled 40 d, bought again 20 d
+ *   HELD         communication hold                                 BULKA/BULKB  end in +200 / +30 d (bulk payments)
+ *   DET          the full journey: 15 records, see DET_DAYS         FRIEND referred by DET
+ *   F1..F43      nothing at all
  */
 'use strict';
 
@@ -34,6 +44,9 @@ const pf = (k) => `${RUN}_pf_${k.toLowerCase()}`;
 const nameOf = (k) => `OPD ${k} ${RUN}`;
 const COACH = { id: `${RUN}_pf_coach`, name: `OPD Coach ${RUN}` };
 const EVENTS = { A: `OPD Addon Event ${RUN}`, B: `OPD Upgrade Event ${RUN}`, OLD: `OPD Old Event ${RUN}`, PAST: `OPD Past Event ${RUN}` };
+const CROWD_COACH = { id: `${RUN}_pf_coach2`, name: `OPD Crowd Coach ${RUN}` };
+/** DET's journey map, in days from now: one call, one booked call, one event, one ticket, one upgrade, ten workshops. */
+const DET_DAYS = { call: -3, booked: 3, event: -20, ticket: -5, upgrade: -120, workshops: [-40, -41, -42, -43, -44, -45, -46, -47, -48, -49] };
 const JOURNEYS = {
   UP: ['uP! OPD', 'Eco system'], CPM: ['CPM OPD', 'Eco system'], BIG: ['B!G OPD', 'Eco system'],
   LYL: ['Launch Your Legacy OPD', 'Eco system'], DFU: ['OPD Session', 'DFU'], INST: ['DEEE', 'DFU'],
@@ -50,9 +63,20 @@ const PEOPLE = {
   NOCO: ['UP', 200, { coachedby: [] }], TESTU: ['UP', 200, { testuser: true }],
 };
 
+const crowd = { coachedby: null };         // null = the crowd coach
+const CROWD = {
+  R1: ['UP', 200], R2: ['UP', 200], R3: ['UP', 200], R4: ['UP', 200], R5: ['UP', 200], R6: ['UP', 200], R7: ['UP', null],
+  ADDT: ['UP', 200], D1: ['UP', 200], D2: ['UP', 200], V1: ['UP', 200], V2: ['UP', 200], HELD: ['UP', 200],
+  BULKA: ['UP', 200], BULKB: ['UP', 30], DET: ['UP', 200, { phonenumber: '+919990001234' }], FRIEND: ['CPM', 200],
+};
+for (let i = 1; i <= 43; i++) CROWD[`F${i}`] = ['UP', 200];
+for (const k of Object.keys(CROWD)) PEOPLE[k] = [CROWD[k][0], CROWD[k][1], { ...crowd, ...(CROWD[k][2] || {}) }];
+
 const SEEDED = ['participant metadata', 'journey', 'users_roles', 'salesleads', 'clientissue', 'appointments', 'products', 'participantsproduct',
   'event collection', 'arena events', 'event participation request', 'workshop participant enrolled', 'participantvideoask', 'new_user_data',
-  'participantplanning', 'content analytics'];
+  'participantplanning', 'content analytics', 'healthtracker_activity', 'profile_data', 'sales_teams', 'myoperator calls'];
+/** StarLabs forms live in their own database. */
+const formsDb = () => { initAdminAuto(); return require('firebase-admin/firestore').getFirestore(require('firebase-admin').app(), 'firestore-forms'); };
 
 async function seedOpportunities() {
   await teardownOpportunities();
@@ -70,11 +94,12 @@ async function seedOpportunities() {
 
   for (const [k, [journey, type]] of Object.entries(JOURNEYS)) put('journey', { id: J(k).id, journey, type, sequence: 995, atcmodel: null }, J(k).id);
   put('users_roles', { name: COACH.name, journeycoach: true, profile_ref: ref('profile_data', COACH.id) }, `${RUN}_u_coach`);
-  for (const [k, [j, ends, over]] of Object.entries(PEOPLE)) {
+  put('users_roles', { name: CROWD_COACH.name, journeycoach: true, profile_ref: ref('profile_data', CROWD_COACH.id) }, `${RUN}_u_coach2`);
+  for (const [k, [j, ends, over = {}]] of Object.entries(PEOPLE)) {
+    const coachedby = over.coachedby === null ? [ref('profile_data', CROWD_COACH.id)] : over.coachedby || [ref('profile_data', COACH.id)];
     put('participant metadata', {
       profileid: pf(k), name: nameOf(k), email: `${pf(k)}@example.com`, customerstatus: 'active', financialstatus: 'regular',
-      activejourney: J(j), activejourneyname: JOURNEYS[j][0], coachedby: [ref('profile_data', COACH.id)],
-      purchasedate: at(-300), subscriptionend: at(ends), pp_totalpaid: 1000, ...over,
+      activejourney: J(j), activejourneyname: JOURNEYS[j][0], purchasedate: at(-300), subscriptionend: ends == null ? null : at(ends), pp_totalpaid: 1000, ...over, coachedby,
     }, pf(k));
   }
 
@@ -118,10 +143,49 @@ async function seedOpportunities() {
   const m = new Date(now);
   put('participantplanning', { profileid: pf('MONTH'), monthstartdate: T.fromDate(new Date(m.getFullYear(), m.getMonth(), 1, 12)), workshop: ['OPD workshop'] });
   for (const k of ['DFU', 'INST', 'LOCK', 'DEFA', 'NONACT', 'DISC', 'NOCO', 'TESTU']) workshop(k, 5);
+
+  // ---- the crowd ----
+  for (let i = 1; i <= 7; i++) {
+    EVENTS[`R${i}`] = `OPD Event ${i} ${RUN}`;
+    event(`R${i}`, 30 + i, ['DFU']); ask(`R${i}`, `R${i}`);
+  }
+  workshop('R2', 10); video('R3', 10); referral('R4', 10); workshop('R5', 12); video('R5', 10); video('R6', 12); workshop('R6', 10);
+  ticket('ADDT', 'App issue', 'I would like to buy an add-on', 5);
+  ticket('D1', 'Finance & Accounts', 'Please pause my EMI', 5);
+  ticket('D2', 'Cancellation - before Consumption', 'I want to leave the programme', 40);
+  put('healthtracker_activity', { profileid: pf('D1'), type: 'call', outcome: 'reached', note: 'seeded call', timestamp: at(-3), actorName: 'OPD Seed' });
+  sale('V1', 'downgrade', 150); sale('V1', 'upgrade', 110); sale('V2', 'cancelled', 40); sale('V2', 'new', 20);
+  put('profile_data', { name: nameOf('HELD'), deliveryonhold: true }, pf('HELD'));
+
+  put('profile_data', { name: `OPD Caller ${RUN}`, myoperatorid: `${RUN}_op` }, `${RUN}_pf_caller`);
+  put('sales_teams', { team: `OPD Team ${RUN}`, members: [`${RUN}_pf_caller`] });
+  put('myoperator calls', { calledto: '9990001234', calledby: `${RUN}_op`, callstatus: 'received', time: at(DET_DAYS.call), duration: '00:05:00' });
+  put('appointments', { bookedby: ref('profile_data', pf('DET')), profileid: pf('DET'), journeycoach: true, attended: false, cancelled: false, starttime: at(DET_DAYS.booked) });
+  pastEvent('DET', -DET_DAYS.event);
+  ticket('DET', 'App issue', 'The app is slow', -DET_DAYS.ticket);
+  sale('DET', 'upgrade', -DET_DAYS.upgrade);
+  for (const d of DET_DAYS.workshops) workshop('DET', -d);
+  put('products', { product: `OPD Second Product ${RUN}`, type: 'NDFU' }, `${RUN}_P2`);
+  put('participantsproduct', { profileid: pf('DET'), productref: P, status: null, sequenceorder: 0, subscriptionstart: at(-100) });
+  put('participantsproduct', { profileid: pf('DET'), productref: ref('products', `${RUN}_P2`), status: 'completed', sequenceorder: 1, subscriptionstart: at(-200) });
+  put('new_user_data', { refferedprofile: ref('profile_data', pf('DET')), name: nameOf('FRIEND') }, pf('FRIEND'));   // no date: not a touchpoint
   await w.commit();
+  await formsDb().collection('formsByClient').doc(`${RUN}_form`).set({
+    formid: 'PXG71F09gzNoDCraQFBG', profileid: pf('DET'), date: at(-9), ...tag,    // uP! Life Aspiration Report
+    formarray: [{ fieldname: '1. What is your annual income?', value: 'OPD 12 lakh' }, { fieldname: 'Your city', value: 'OPD City' }],
+  });
 }
 
-/** A play heartbeat `minutesAgo` ago (0 = playing now). `from` says which app: EiFlix or Solar Voice. */
+/** Removes what the New log dialog saved for these people, so a retried test starts clean. */
+async function clearLogs(...keys) {
+  const db = initAdminAuto().firestore();
+  for (const k of keys) {
+    const snap = await db.collection('healthtracker_activity').where('profileid', '==', pf(k)).get();
+    for (const d of snap.docs) if (!d.data().testrunid) await d.ref.delete();
+  }
+}
+
+/** A play heartbeat `minutesAgo` ago (0 = playing now; below 0 stays live for that long, so a slow test cannot miss it). `from` says which app: EiFlix or Solar Voice. */
 async function playNow(k, title, from, minutesAgo = 0) {
   const admin = initAdminAuto();
   const id = `${RUN}_play_${k}`;
@@ -134,11 +198,8 @@ async function playNow(k, title, from, minutesAgo = 0) {
 async function teardownOpportunities() {
   const db = initAdminAuto().firestore();
   await seed.teardownCollections(db, SEEDED, RUN);
-  // logs the app itself wrote (New log dialog): no testrunid, so by person
-  for (const k of Object.keys(PEOPLE)) {
-    const snap = await db.collection('healthtracker_activity').where('profileid', '==', pf(k)).get();
-    for (const d of snap.docs) await d.ref.delete();
-  }
+  await clearLogs(...Object.keys(PEOPLE).filter((k) => !/^F\d+$/.test(k) || k === 'F1'));    // F2..F43 are never logged
+  await formsDb().collection('formsByClient').doc(`${RUN}_form`).delete();
 }
 
-module.exports = { RUN, PEOPLE, COACH, EVENTS, pf, nameOf, seedOpportunities, teardownOpportunities, playNow };
+module.exports = { RUN, PEOPLE, CROWD, COACH, CROWD_COACH, DET_DAYS, EVENTS, clearLogs, pf, nameOf, seedOpportunities, teardownOpportunities, playNow };

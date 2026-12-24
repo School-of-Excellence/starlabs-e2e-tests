@@ -9,8 +9,11 @@
 //
 // ISOLATION: the screen reads everybody, so each case first picks the seeded coach. That leaves only this world.
 //
-// NOT COVERED: Pitch 2-year bonus and Sales CRM income. They come from Watson and the Sales CRM, which the emulator
-// build does not have (the screen says so in its warning line, asserted in OPD-01).
+// OPD-16 onwards use the second coach (60 people) for what needs many people or a rare record.
+//
+// Watson and the Sales CRM are not in the emulator build (the screen says so in its warning line, asserted in OPD-01).
+// OPD-28 therefore hands the page two bulk payments the way the Watson read would, and checks everything after that.
+// NOT COVERED: reading Watson itself, and Sales CRM income.
 import { test, expect, Page, Locator } from '@playwright/test';
 import { installJourneyStubs, attachJourneyGuard, loginAsJourneyAdmin, journeyActors, PASSWORD } from './support/journey';
 import { loginAs } from '../queue/support/actors';
@@ -25,13 +28,16 @@ const ACTIVE_CLEAR = ['UPA', 'UPB', 'UPC', 'PAT75', 'PAT50', 'ADD', 'UPR', 'BOTH
 const DAY = 864e5;
 
 let guard: ConsoleGuard;
+/** Console errors a case causes on purpose (OPD-17, OPD-18). */
+let expected: RegExp[] = [];
 test.beforeAll(async () => { await W.seedOpportunities(); });
 test.afterAll(async () => { await W.teardownOpportunities(); });
 test.beforeEach(async ({ page }) => {
   guard = attachJourneyGuard(page);
+  expected = [];
   await installJourneyStubs(page);
 });
-test.afterEach(() => assertNoFatal(guard, 'opportunities dashboard: no fatal console errors'));
+test.afterEach(() => assertNoFatal(guard, 'opportunities dashboard: no fatal console errors', expected));
 
 /** Open the screen and wait for all of it: the participants, the activity, and the event requests that load last. */
 async function open(page: Page, coach: string | null = W.COACH.id): Promise<void> {
@@ -256,6 +262,7 @@ test('OPD-12 a pattern row lists its people, and a person opens their journey', 
 });
 
 test('OPD-13 a note saved from the dialog is stored and takes them off "not contacted"', async ({ page }) => {
+  await W.clearLogs('DWN');
   await open(page);
   await page.getByTestId('opd-tile-down').click();
   const rows = page.getByTestId('opd-not-contacted');
@@ -293,4 +300,392 @@ test('OPD-15 a participant without the screen in their roles cannot open it', as
   await page.goto('/opportunities-dashboard');
   await page.waitForURL((u) => !u.pathname.includes('opportunities-dashboard'), { timeout: 30_000 });
   await expect(page.getByTestId('opd-root')).toHaveCount(0);
+});
+
+// ───────────────────────────── loading, saved copy and failures ─────────────────────────────
+
+/** Holds the dashboard's read of `collection` until the returned function is called. */
+async function hold(page: Page, collection: string): Promise<() => void> {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  await page.route(/:runQuery/, async (route) => {
+    if ((route.request().postData() ?? '').includes(`"collectionId":"${collection}"`)) await gate;
+    await route.fallback();
+  });
+  return release;
+}
+/** The participants cannot be read: not the light way, and not through the SDK the page falls back to. */
+async function denyParticipants(page: Page): Promise<void> {
+  let denied = false;
+  await page.route(/:runQuery/, async (route) => {
+    if (!(route.request().postData() ?? '').includes('"collectionId":"participant metadata"')) return route.fallback();
+    denied = true;
+    await route.fulfill({ status: 403, body: '{}' });
+  });
+  await page.route(/Firestore\/Listen\//, (route) => denied ? route.fulfill({ status: 403, body: '' }) : route.fallback());
+}
+
+test('OPD-16 loading: participants first, then the counts; the next visit opens from the saved copy', async ({ page }) => {
+  await loginAsJourneyAdmin(page);
+  const people = await hold(page, 'participant metadata');
+  const activity = await hold(page, 'salesleads');
+  await page.goto('/opportunities-dashboard');
+  await expect(page.getByTestId('opd-loading')).toBeVisible({ timeout: 60_000 });
+  people();
+  await expect(page.getByTestId('opd-loading-activity')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByTestId('opd-loading')).toHaveCount(0);
+  await expect(page.getByTestId('opd-row').first()).toBeVisible();         // the list is already there…
+  await expect(tile(page.getByTestId('opd-tile-down'))).toHaveText('…');   // …the counts are not
+  await expect(page.getByTestId('opd-tile-down')).toBeDisabled();
+  activity();
+  await expect(page.getByTestId('opd-loading-activity')).toHaveCount(0, { timeout: 60_000 });
+  await page.getByTestId('opd-coach').selectOption(W.COACH.id);
+  await expect(tile(page.getByTestId('opd-tile-down'))).toHaveText('3');
+
+  const again = await hold(page, 'salesleads');
+  await page.reload();
+  await expect(page.getByTestId('opd-refreshing')).toContainText('Updating now', { timeout: 60_000 });
+  await page.getByTestId('opd-coach').selectOption(W.COACH.id);
+  await expect(tile(page.getByTestId('opd-tile-down'))).toHaveText('3');   // counts from the saved copy
+  await expect(tile(page.getByTestId('opd-tile-live'))).toHaveText('…');   // who is live is never kept
+  again();
+  await expect(page.getByTestId('opd-refreshing')).toHaveCount(0, { timeout: 60_000 });
+});
+
+test('OPD-17 participants cannot be read: a message, not an empty dashboard', async ({ page }) => {
+  expected = [/\[opportunities\] load failed/, /permission|403/i];
+  await loginAsJourneyAdmin(page);
+  await denyParticipants(page);
+  await page.goto('/opportunities-dashboard');
+  await expect(page.getByTestId('opd-error')).toContainText('Could not load the dashboard', { timeout: 60_000 });
+  await expect(page.getByTestId('opd-row')).toHaveCount(0);
+});
+
+test('OPD-18 the update fails: the saved copy stays, and the page says it is old', async ({ page }) => {
+  expected = [/\[opportunities\] load failed/, /permission|403/i];
+  await open(page);
+  await denyParticipants(page);
+  await page.reload();
+  await expect(page.getByTestId('opd-refresh-failed')).toContainText('Could not update', { timeout: 60_000 });
+  await page.getByTestId('opd-coach').selectOption(W.COACH.id);
+  await expect(tile(page.getByTestId('opd-tile-down'))).toHaveText('3');
+  await expect(page.getByTestId('opd-error')).toHaveCount(0);
+});
+
+// ───────────────────────────── the list ─────────────────────────────
+
+test('OPD-19 the list: hide, show, close, show more, and how it is worked out', async ({ page }) => {
+  await open(page, W.CROWD_COACH.id);
+  const all = page.getByTestId('opd-all'), rows = all.getByTestId('opd-row');
+  await expect(page.getByTestId('opd-status-strip').locator('button')).toHaveCount(4);
+  await expect(page.getByTestId('opd-finance-strip').getByTestId('opd-fin')).toHaveCount(4);
+  await expect(page.getByTestId('opd-shown')).toContainText('60 of');
+  await expect(rows).toHaveCount(50);
+  await expect(page.getByTestId('opd-more')).toContainText('10 left');
+  await page.getByTestId('opd-more').click();
+  await expect(rows).toHaveCount(60);
+  await expect(page.getByTestId('opd-more')).toHaveCount(0);
+  await expectNames(all, Object.keys(W.CROWD));
+
+  await page.getByTestId('opd-all-close').click();
+  await expect(all).toHaveCount(0);
+  await expect(page.getByTestId('opd-seg-list')).toHaveText('Show list');
+  await page.getByTestId('opd-seg-list').click();
+  await expect(all).toBeVisible();
+  await page.getByTestId('opd-seg-list').click();
+  await expect(all).toHaveCount(0);
+
+  const how = page.getByTestId('opd-how');
+  await expect(how.getByText('Expected downgrades:')).toBeHidden();
+  await how.getByText('How this is worked out').click();
+  await expect(how.getByText('Expected downgrades:')).toBeVisible();
+});
+
+test('OPD-20 communication hold shows in the list, in live now and on their journey; income from a form', async ({ page }) => {
+  await W.playNow('HELD', 'OPD held film', 'eiflix', -10);
+  await open(page, W.CROWD_COACH.id);
+  await page.getByTestId('opd-more').click();
+  const all = page.getByTestId('opd-all');
+  await expect(all.getByTestId('opd-hold-row')).toHaveCount(1);
+  const held = all.getByTestId('opd-row').filter({ hasText: W.nameOf('HELD') });
+  await expect(held.getByTestId('opd-hold-row')).toHaveText('Communication hold');
+  await expect(held.getByTestId('opd-row-income')).toHaveText('—');
+  await expect(all.getByTestId('opd-row').filter({ hasText: W.nameOf('DET') }).getByTestId('opd-row-income')).toHaveText('In a form');
+  await page.getByTestId('opd-tile-live').click();
+  const row = page.getByTestId('opd-live-row').filter({ hasText: W.nameOf('HELD') });
+  await expect(row.getByTestId('opd-hold-live')).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId('opd-detail')).toContainText(W.nameOf('HELD'));
+  await expect(page.getByTestId('opd-hold-detail')).toBeVisible();
+});
+
+// ───────────────────────────── the panels ─────────────────────────────
+
+test('OPD-21 Expected upgrades: patterns, no end date, event requests, and money paid', async ({ page }) => {
+  await open(page, W.CROWD_COACH.id);
+  await expect(tile(page.getByTestId('opd-tile-up'))).toHaveText('8');     // R1–R7 and ADDT
+  await page.getByTestId('opd-tile-up').click();
+  await expect(page.getByTestId('opd-box-income')).toContainText('₹8,000');  // 1,000 each
+  await expect(page.getByTestId('opd-box-chips').getByTestId('opd-box-chip')).toHaveCount(5);
+  await expect(page.getByTestId('opd-up-ends').getByTestId('opd-up-end')).toHaveCount(4);
+  const list = page.getByTestId('opd-panel-list');
+  await page.getByTestId('opd-up-noend').click();
+  await expectNames(list, ['R7']);
+  await page.getByTestId('opd-panel-list-close').click();
+  await expect(list).toHaveCount(0);
+
+  // nothing · Workshop · Video · Referral · Workshop then video · Video then workshop · Ticket
+  await expect(page.getByTestId('opd-path-row')).toHaveCount(5);
+  await expect(page.getByTestId('opd-paths-all')).toHaveText('Show all 7 patterns');
+  await page.getByTestId('opd-paths-all').click();
+  await expect(page.getByTestId('opd-path-row')).toHaveCount(7);
+  await page.getByTestId('opd-path-row').filter({ hasText: /Workshop\s*›\s*Video submitted/ }).click();
+  const people = page.getByTestId('opd-path-people');
+  await expectNames(people, ['R5']);                                       // the order matters: not R6
+  await expect(people.getByTestId('opd-path-names')).toHaveText([/Workshop:/, /Video submitted:/]);
+  await page.getByTestId('opd-path-people-close').click();
+  await expect(people).toHaveCount(0);
+
+  await expect(page.getByTestId('opd-up-asked')).toHaveCount(0);           // folded until asked for
+  await page.getByTestId('opd-up-asked-toggle').click();
+  const asked = page.getByTestId('opd-up-asked').getByTestId('opd-up-asked-row');
+  await expect(asked).toHaveCount(6);
+  await page.getByTestId('opd-up-asked-all').click();
+  await expect(asked).toHaveCount(7);
+  await page.getByTestId('opd-up-notasked').click();
+  await expectNames(list, ['ADDT']);
+});
+
+test('OPD-22 inside a panel: who is live now, and in the last 12 hours', async ({ page }) => {
+  await W.playNow('D1', 'OPD film', 'eiflix', -10);
+  await W.playNow('D2', 'OPD song', 'solarvoice', 90);
+  await open(page, W.CROWD_COACH.id);
+  await page.getByTestId('opd-tile-down').click();
+  const list = page.getByTestId('opd-box-live-list');
+  await expect(page.getByTestId('opd-box-live-now')).toContainText('1');
+  await page.getByTestId('opd-box-live-now').click();
+  await expectNames(list, ['D1']);
+  await page.getByTestId('opd-box-live-12h').click();
+  await expectNames(list, ['D1', 'D2']);
+  await page.getByTestId('opd-box-live-12h').click();
+  await expect(list).toHaveCount(0);
+});
+
+test('OPD-23 Live now: watching, listening, and the tags', async ({ page }) => {
+  await W.playNow('HELD', 'OPD held film', 'eiflix', -10);
+  await W.playNow('D1', 'OPD film', 'eiflix', -10);
+  await W.playNow('D2', 'OPD song', 'solarvoice', 90);
+  await open(page, W.CROWD_COACH.id);
+  await page.getByTestId('opd-tile-live').click();
+  const rows = page.getByTestId('opd-live-row'), tab = page.getByTestId('opd-live-tab'), tag = page.getByTestId('opd-live-tag');
+  await expect(rows).toHaveCount(3);
+  await withCount(tab, 'All', 2); await withCount(tab, 'Watching', 2); await withCount(tab, 'Listening', 0);
+  await expect(tag).toHaveText([/Expected downgrade\s+1 \/ 2/, /Going quiet\s+1 \/ 1/]);
+  await tag.filter({ hasText: 'Going quiet' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(W.nameOf('HELD'));
+  await page.getByTestId('opd-live-everyone').click();
+  await expect(rows).toHaveCount(3);
+  await tab.filter({ hasText: 'Listening' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('OPD song');
+  await page.getByTestId('opd-live-close').click();
+  await expect(page.getByTestId('opd-live-panel')).toHaveCount(0);
+});
+
+test('OPD-24 Expected downgrades: what they ask for, reached or not, ticket category; and how others came back', async ({ page }) => {
+  await open(page, W.CROWD_COACH.id);
+  await page.getByTestId('opd-tile-down').click();
+  const list = page.getByTestId('opd-panel-list');
+  await expect(page.getByTestId('opd-down-themes').getByTestId('opd-down-theme')).toHaveText([/Cancel, exit or refund\s*1/, /Pause or stop EMI\s*1/]);
+  await expect(page.getByTestId('opd-down-age').getByTestId('opd-down-ageband')).toHaveText([/Last 30 days\s*1/, /31–60 days ago\s*1/, /61–90 days ago\s*0/]);
+  await expect(page.getByTestId('opd-down-contacted')).toContainText('2');
+  await page.getByTestId('opd-down-reached').click();                      // the seeded call was 3 days ago
+  await expectNames(list, ['D1']);
+  await page.getByTestId('opd-down-notreached').click();
+  await expectNames(list, ['D2']);
+  await expect(page.getByTestId('opd-col-ticket')).toHaveText('Ticket');
+  await expect(page.getByTestId('opd-row-ticket')).toContainText('I want to leave the programme');
+  await expect(page.getByTestId('opd-down-cats').getByTestId('opd-down-cat')).toHaveCount(2);
+  await page.getByTestId('opd-down-cat').filter({ hasText: 'Finance & Accounts' }).click();
+  await expectNames(list, ['D1']);
+
+  await page.getByTestId('opd-box-chip').filter({ hasText: 'evived' }).click();
+  await expect(page.getByTestId('opd-rev-how').getByTestId('opd-rev-howrow')).toHaveCount(2);
+  await page.getByTestId('opd-rev-howrow').filter({ hasText: 'Cancelled, then bought again' }).click();
+  await expectNames(list, ['V2']);
+  await page.getByTestId('opd-rev-howrow').filter({ hasText: 'Downgraded, then upgraded' }).click();
+  await expectNames(list, ['V1']);
+  await expect(page.getByTestId('opd-rev-gap').getByTestId('opd-rev-gapband')).toHaveText([/Within 30 days\s*1/, /31–90 days\s*1/, /90\+ days\s*0/]);
+  await page.getByTestId('opd-rev-gapband').filter({ hasText: 'Within 30 days' }).click();
+  await expectNames(list, ['V2']);                                         // away 20 days; V1 was away 40
+});
+
+test('OPD-25 Going quiet: the last thing they did', async ({ page }) => {
+  await open(page);
+  await page.getByTestId('opd-tile-quiet').click();
+  await expect(page.getByTestId('opd-quiet-bands').getByTestId('opd-quiet-band')).toHaveText([/25–34 days\s*1/, /35–44 days\s*0/, /45–59 days\s*1/, /60\+ days\s*0/]);
+  await expect(page.getByTestId('opd-quiet-why')).toContainText('50%');
+  const last = page.getByTestId('opd-quiet-last').getByTestId('opd-quiet-last-row');
+  await expect(last).toHaveText([/Workshop\s*2\s*· 40 days/]);             // 30 and 50 days: 40 on average
+  await last.click();
+  const list = page.getByTestId('opd-panel-list');
+  await expectNames(list, ['QUIET', 'MISSED']);
+  await expect(list.getByTestId('opd-col-lastdid')).toHaveText('What they did');
+  await expect(list.getByTestId('opd-row').filter({ hasText: W.nameOf('QUIET') }).getByTestId('opd-row-lastdid')).toContainText('50 days ago');
+});
+
+test('OPD-26 No engagement planned: what was last set up, when, and whether they came', async ({ page }) => {
+  await open(page);
+  await page.getByTestId('opd-tile-noplan').click();
+  const list = page.getByTestId('opd-panel-list');
+  // events: UPA–C 38 d, REV 48 d, PAT75 7 d, MISSED 10 d ago; the other 8 have had nothing
+  const band = page.getByTestId('opd-noplan-bands').getByTestId('opd-noplan-band');
+  await expect(band).toHaveText([/Within 30 days\s*2/, /31–60 days\s*4/, /61–90 days\s*0/, /90\+ days\s*8/]);
+  await band.filter({ hasText: 'Within 30 days' }).click();
+  await expectNames(list, ['PAT75', 'MISSED']);
+  await expect(list.getByTestId('opd-col-lastset')).toHaveText('Last set up for them');
+  const cell = (k: string) => list.getByTestId('opd-row').filter({ hasText: W.nameOf(k) }).getByTestId('opd-row-lastset');
+  await expect(cell('PAT75')).toContainText(W.EVENTS.PAST);
+  await expect(cell('PAT75')).toContainText('Attended');
+  await expect(cell('MISSED')).toContainText('Did not attend');
+  await expect(page.getByTestId('opd-noplan-self')).toContainText('14');
+  await page.getByTestId('opd-noplan-active').click();
+  await expectNames(list, ['PAT75', 'PAT50', 'OLDREQ', 'DWN', 'FINQ', 'TKT', 'DFU', 'INST']);
+  await page.getByTestId('opd-noplan-last').getByTestId('opd-noplan-last-row').filter({ hasText: 'Event attended' }).click();
+  await expectNames(list, ['UPA', 'UPB', 'UPC', 'REV', 'PAT75', 'MISSED']);
+});
+
+// ───────────────────────────── one person ─────────────────────────────
+
+test('OPD-27 a journey: map filters, dates, caller, products, income and referrals', async ({ page }) => {
+  await open(page, W.CROWD_COACH.id);
+  await page.getByTestId('opd-row').filter({ hasText: W.nameOf('DET') }).click();
+  const map = page.getByTestId('opd-journey-map'), nodes = map.locator('.node');
+  const all = page.getByTestId('opd-map-all');
+  await expect(all).toHaveText(/Everything\s*15/);
+  await expect(page.getByTestId('opd-map-planned')).toHaveText(/Planned\s*2/);
+  await expect(page.getByTestId('opd-map-interest')).toHaveText(/Shown interest\s*10/);
+  await expect(page.getByTestId('opd-map-events')).toHaveText(/Events\s*1/);
+  await expect(nodes).toHaveCount(12);
+  await page.getByTestId('opd-map-more').click();
+  await expect(nodes).toHaveCount(16);                                     // the 15 and Today
+  await expect(page.getByTestId('opd-call-by')).toHaveText(`Called by OPD Caller ${W.RUN} · OPD Team ${W.RUN}`);
+
+  await page.getByTestId('opd-map-events').click();
+  await expect(map).toContainText(W.EVENTS.PAST);
+  await expect(nodes).toHaveCount(2);
+  await page.getByTestId('opd-map-planned').click();
+  await expect(nodes).toHaveCount(3);
+  await page.getByTestId('opd-map-interest').click();
+  await expect(nodes).toHaveCount(11);
+  await page.getByTestId('opd-map-ticket').click();
+  await expect(nodes).toHaveCount(2);
+  await expect(map).toContainText('The app is slow');
+  await page.getByTestId('opd-map-call').click();
+  await expect(nodes).toHaveCount(2);
+  await expect(map).toContainText('Phone call');
+  await page.getByTestId('opd-map-plan').click();
+  await expect(nodes).toHaveCount(2);
+  await expect(map).toContainText('Upgraded');
+  await all.click();
+
+  await page.getByTestId('opd-month-pick').click();
+  await page.getByTestId('opd-month-from').fill(day(-52));
+  await page.getByTestId('opd-month-to').fill(day(-38));
+  await expect(all).toHaveText(/Everything\s*10/);                         // only the ten workshops
+  await page.getByTestId('opd-month-this').click();
+  const d = W.DET_DAYS, now = new Date();
+  const thisMonth = [d.call, d.booked, d.event, d.ticket, d.upgrade, ...d.workshops]
+    .filter((n: number) => { const x = new Date(now.getTime() + n * DAY); return x.getMonth() === now.getMonth() && x.getFullYear() === now.getFullYear(); }).length;
+  await expect(all).toHaveText(new RegExp(`Everything\\s*${thisMonth}$`));
+  await page.getByTestId('opd-month-all').click();
+  await expect(all).toHaveText(/Everything\s*15/);
+
+  await expect(page.getByTestId('opd-income')).toContainText('OPD 12 lakh');
+  await expect(page.getByTestId('opd-income')).not.toContainText('OPD City');  // only the income question
+  const detail = page.getByTestId('opd-detail'), second = detail.getByText(`OPD Second Product ${W.RUN}`);
+  await expect(page.getByTestId('opd-products-toggle')).toContainText('2 products');
+  await expect(second).toHaveCount(0);
+  await page.getByTestId('opd-products-toggle').click();
+  await expect(second).toBeVisible();
+
+  await page.getByTestId('opd-referred-person').click();
+  await expect(detail.getByRole('heading', { name: W.nameOf('FRIEND') })).toBeVisible();
+  await page.getByTestId('opd-referred-by').click();
+  await expect(detail.getByRole('heading', { name: W.nameOf('DET') })).toBeVisible();
+});
+
+test('OPD-28 bulk payments: Pitch 2-year bonus, those ending sooner, and the amount on their journey', async ({ page }) => {
+  await open(page, W.CROWD_COACH.id);
+  // The Watson read is not possible in this build. Hand its result to the page; the groups are worked out by the app.
+  await page.getByTestId('opd-root').evaluate((root, [a, b]) => {
+    const ng = (window as any).ng, c = ng.getComponent(root.closest('app-opportunities-dashboard') ?? root.parentElement);
+    const last = Date.now() - 100 * 864e5;
+    c.extras.bulk.set(a, { last, total: 250000, count: 2 });
+    c.extras.bulk.set(b, { last, total: 90000, count: 1 });
+    c.computeExtras();
+    ng.applyChanges(c);
+  }, [W.pf('BULKA'), W.pf('BULKB')]);
+  await expect(tile(page.getByTestId('opd-tile-up'))).toHaveText('9');
+  await page.getByTestId('opd-tile-up').click();
+  await page.getByTestId('opd-box-chip').filter({ hasText: 'Pitch 2-year bonus' }).click();
+  await expectNames(page.getByTestId('opd-not-contacted'), ['BULKA']);     // ends in 2 to 12 months; BULKB ends in one
+  await page.getByTestId('opd-ending-sooner').click();
+  const people = page.getByTestId('opd-people-list');
+  await expect(page.getByTestId('opd-people-name')).toHaveText([W.nameOf('BULKB')]);
+  await page.getByTestId('opd-people-name').click();
+  await expect(page.getByTestId('opd-bulk')).toContainText('₹90,000');
+  await expect(page.getByTestId('opd-bulk')).toContainText('1 payment,');
+  await page.getByTestId('opd-people-close').click();
+  await expect(people).toHaveCount(0);
+});
+
+test('OPD-29 New log: every way to close it, and a scheduled call counts as a plan', async ({ page }) => {
+  await W.clearLogs('F1');
+  await open(page, W.CROWD_COACH.id);
+  const dialog = page.getByTestId('opd-dialog');
+  await page.getByTestId('opd-more').click();
+  const row = page.getByTestId('opd-all').getByTestId('opd-row').filter({ hasText: W.nameOf('F1') });
+  await row.getByTestId('opd-row-action').click();
+  await expect(dialog).toContainText(W.nameOf('F1'));
+  await expect(page.getByTestId('opd-detail')).not.toContainText(W.nameOf('F1'));   // Action does not also open the journey
+  await page.getByTestId('opd-dialog-close').click();
+  await expect(dialog).toHaveCount(0);
+  await row.getByTestId('opd-row-action').click();
+  await page.getByTestId('opd-dialog-cancel').click();
+  await expect(dialog).toHaveCount(0);
+  await row.getByTestId('opd-row-sno').click();                            // not the middle: that is the Action button
+  await page.getByTestId('opd-detail-action').click();
+  await dialog.click({ position: { x: 5, y: 5 } });                         // inside: stays open
+  await expect(dialog).toBeVisible();
+  const back = (await page.getByTestId('opd-dialog-overlay').boundingBox())!;
+  await page.mouse.click(back.x + back.width - 20, back.y + back.height - 20);   // beside the dialog, clear of the app's top bar
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByTestId('opd-detail-action').click();
+  await page.getByTestId('opd-dialog-note').click();
+  await page.getByTestId('opd-dialog-save').click();
+  await expect(dialog).toContainText('Write the note first.');
+  await page.getByTestId('opd-dialog-call').click();
+  await expect(dialog.getByLabel('Outcome')).toBeVisible();
+  await page.getByTestId('opd-dialog-schedule').click();
+  await page.getByTestId('opd-dialog-save').click();
+  await expect(dialog).toContainText('Pick a date and time for the call.');
+  expect(await queryWhere('healthtracker_activity', [['profileid', '==', W.pf('F1')]])).toHaveLength(0);
+  await dialog.getByLabel('Date & time').fill(`${day(4)}T10:30`);
+  await page.getByTestId('opd-dialog-save').click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toContainText('Call scheduled');
+  const saved = await pollUntil(() => queryWhere('healthtracker_activity', [['profileid', '==', W.pf('F1')]]), (l) => l.length > 0);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ type: 'schedule', callFor: 'Upgrade conversation', source: 'opportunities-dashboard' });
+
+  await page.reload();                                                      // with a call booked they do have a plan
+  await expect(page.getByTestId('opd-tile-calendar')).not.toContainText('…', { timeout: 60_000 });
+  await expect(page.getByTestId('opd-refreshing')).toHaveCount(0, { timeout: 60_000 });
+  await page.getByTestId('opd-coach').selectOption(W.CROWD_COACH.id);
+  await page.getByTestId('opd-tile-noplan').click();
+  await expect(page.getByTestId('opd-not-contacted')).toContainText(W.nameOf('F2'));
+  await expect(page.getByTestId('opd-not-contacted').getByText(W.nameOf('F1'), { exact: true })).toHaveCount(0);
 });
