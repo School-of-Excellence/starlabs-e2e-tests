@@ -13,7 +13,6 @@ import {
 } from './support/appt';
 import { attachConsoleGuard, assertNoFatal, ConsoleGuard } from '../queue/support/console-guard';
 import { getDoc, pollUntil } from '../queue/support/firestore-admin';
-import { openMatSelect } from '../_shared/mat-select';
 
 const RUN = process.env.APPT_RUNID || 'appt';
 
@@ -99,25 +98,29 @@ test.describe('Appointments — status marking (real mark-status dialog → deli
     const happened = page.getByText('Appointment Happened Successfully!');
     await expect(happened).toBeVisible({ timeout: 20_000 });
     await happened.click(); // toggles attended → false
-    // Pick a cancellation reason (mat-select → first option).
-    const reasonSelect = page.getByRole('combobox', { name: /Select Reason/i });
-    await expect(reasonSelect, 'APPT-06: cancellation reason select must appear when not attended').toBeVisible({ timeout: 10_000 });
-    // The floating <mat-label> notched-outline overlays the combobox trigger and intercepts a normal
-    // click; the forced click that works around it can also be dispatched before Material wires the
-    // overlay, silently opening nothing. openMatSelect (see _shared/mat-select.ts) opens and ASSERTS the
-    // panel. We pick the FIRST option, now scoped to the open listbox (any reason is acceptable here).
-    const reasonPanel = await openMatSelect(page, reasonSelect);
-    await reasonPanel.locator('mat-option').first().click();
+    // [REAL-UI] 2026-12-24 (sas-design-round-3 pull): the old "Select Reason" list is gone. Unticking shows the shared
+    // who-cancelled question inline (app-cancel-who, mode 'status'): who + a required note, Update Status disabled
+    // until both are given.
+    const byParticipant = page.getByTestId('csd-by-participant');
+    await expect(byParticipant, 'APPT-06: the who-cancelled question must appear when not attended').toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('csd-by-noshow'), 'APPT-06: Update Status also offers "didn\'t show up"').toBeVisible();
+    await expect(page.getByTestId('mas-submit-2'), 'APPT-06: Update Status waits for who + note').toBeDisabled();
+    await byParticipant.click();
+    await expect(page.getByTestId('mas-submit-2'), 'APPT-06: …a who alone is not enough').toBeDisabled();
+    await page.getByTestId('csd-reason').fill('APPT-06 participant asked to cancel');
+    await expect(page.getByTestId('mas-submit-2')).toBeEnabled();
+    await page.getByTestId('mas-submit-2').click();
 
-    await page.getByRole('button', { name: /Update Status/i }).click();
-
-    // [ASSERT] the app wrote cancelled:true + a cancelledreason…
+    // [ASSERT] the app wrote cancelled:true, the FIXED reason text for a participant cancel (cancelReasonText —
+    // not a value the test typed), and cancelledby = the participant it resolved from the booking.
     const after = await pollUntil(
       () => getDoc('appointments', `${RUN}_AP2`),
       (d) => !!d && d.cancelled === true && d.attended === false,
       { label: 'APPT-06: appointment AP2 → cancelled:true', timeoutMs: 30_000 },
     );
-    expect(after!.cancelledreason, 'APPT-06: a cancellation reason must be recorded').toBeTruthy();
+    expect(after!.cancelledreason, 'APPT-06: a participant cancel records the fixed reason text').toBe('Cancelled By Client');
+    expect(after!.cancelledby?.path, 'APPT-06: cancelledby = the booking\'s participant').toBe(after!.bookedby?.path);
+    expect(after!.cancelledon, 'APPT-06: cancelledon is stamped').toBeTruthy();
     // …and the deliverable reverted to "ready" (updateDeliveryStatus with status "ready").
     await pollUntil(
       () => getDoc('deliverables', `${RUN}_D2`),

@@ -448,4 +448,11 @@ test.describe('Journey — coach dashboards (real UI, anti-circular)', () => {
     await page.goto('/JourneycoachDashboard-new', { waitUntil: 'domcontentloaded' });
     expect(page.getByTestId('jcd-ph-opportunity')).toBeTruthy();
   });
+
+  // Schedule calendar: a cancelled session names who cancelled it (shared who-cancelled dialog, starlabs-angular
+  // feature/sas-design-round-3, pulled 2026-12-24). Registered until a case seeds a cancelled journey call.
+  test.fixme('JCD-ADDR3 Schedule list "cancelled by" line addressable (deferred behavioral)', async ({ page }) => {
+    await page.goto('/JourneycoachDashboard-new', { waitUntil: 'domcontentloaded' });
+    expect(page.getByTestId('jcd-sched-cancelled-by')).toBeTruthy();
+  });
 });

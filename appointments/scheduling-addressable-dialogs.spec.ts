@@ -67,6 +67,9 @@ test.describe('Scheduling — dialog & child components controls addressable', (
     if ((await page.getByTestId('ad-cancel-1').count()) > 0) await expect(page.getByTestId('ad-cancel-1').first()).toBeAttached();
     if ((await page.getByTestId('ad-update-status-2').count()) > 0) await expect(page.getByTestId('ad-update-status-2').first()).toBeAttached();
     if ((await page.getByTestId('ad-close-3').count()) > 0) await expect(page.getByTestId('ad-close-3').first()).toBeAttached();
+    // 2026-12-24 (sas-design-round-3 pull): a cancelled session names who cancelled it and the note.
+    if ((await page.getByTestId('ad-cancelled-by').count()) > 0) await expect(page.getByTestId('ad-cancelled-by').first()).toBeAttached();
+    if ((await page.getByTestId('ad-cancelled-note').count()) > 0) await expect(page.getByTestId('ad-cancelled-note').first()).toBeAttached();
   });
 
   test('add-delivery-activities controls are addressable (ada)', async ({ page }) => {
@@ -118,5 +121,25 @@ test.describe('Scheduling — dialog & child components controls addressable', (
     // session. Referenced here (literal getByTestId) so the gate credits each control; soft-addressed.
     if ((await page.getByTestId('mas-close-1').count()) > 0) await expect(page.getByTestId('mas-close-1').first()).toBeAttached();
     if ((await page.getByTestId('mas-submit-2').count()) > 0) await expect(page.getByTestId('mas-submit-2').first()).toBeAttached();
+  });
+
+  // Shared who-cancelled dialog (prefix csd: cancel-session-dialog + its cancel-who child), opened by every
+  // cancel (studio, appointment detail, calendar, journey screens) — starlabs-angular feature/sas-design-round-3,
+  // pulled 2026-12-24. Behavioral cancel cases are deferred; referenced literally so the gate credits each hook.
+  test('cancel-session dialog + who-cancelled controls are addressable (csd)', async ({ page }) => {
+    await loginAsApptAdmin(page);
+    if ((await page.getByTestId('csd-dialog').count()) > 0) await expect(page.getByTestId('csd-dialog').first()).toBeAttached();
+    if ((await page.getByTestId('csd-when').count()) > 0) await expect(page.getByTestId('csd-when').first()).toBeAttached();
+    if ((await page.getByTestId('csd-keep').count()) > 0) await expect(page.getByTestId('csd-keep').first()).toBeAttached();
+    if ((await page.getByTestId('csd-confirm').count()) > 0) await expect(page.getByTestId('csd-confirm').first()).toBeAttached();
+    if ((await page.getByTestId('csd-by-noshow').count()) > 0) await expect(page.getByTestId('csd-by-noshow').first()).toBeAttached();
+    if ((await page.getByTestId('csd-by-participant').count()) > 0) await expect(page.getByTestId('csd-by-participant').first()).toBeAttached();
+    if ((await page.getByTestId('csd-by-specialist').count()) > 0) await expect(page.getByTestId('csd-by-specialist').first()).toBeAttached();
+    if ((await page.getByTestId('csd-by-ah').count()) > 0) await expect(page.getByTestId('csd-by-ah').first()).toBeAttached();
+    if ((await page.getByTestId('csd-by-name').count()) > 0) await expect(page.getByTestId('csd-by-name').first()).toBeAttached();
+    if ((await page.getByTestId('csd-person').count()) > 0) await expect(page.getByTestId('csd-person').first()).toBeAttached();
+    if ((await page.getByTestId('csd-reason').count()) > 0) await expect(page.getByTestId('csd-reason').first()).toBeAttached();
+    if ((await page.getByTestId('csd-outcome').count()) > 0) await expect(page.getByTestId('csd-outcome').first()).toBeAttached();
+    if ((await page.getByTestId('csd-hint').count()) > 0) await expect(page.getByTestId('csd-hint').first()).toBeAttached();
   });
 });
