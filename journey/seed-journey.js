@@ -173,6 +173,8 @@ const ROUTES = [
   // the seeded admin with "No roles or profiles configured for screen: X" — the routed component never
   // mounted (jcd/esn/jted toBeAttached failures). Each is a flat single-segment STAFF route, granted
   // like the rest. (Confirmed via a [DIAG mount] probe: url fell back to '/', hostCount 0.)
+  // 2026-12-24: grant only; its people come from journey/seed-opportunities.js (the spec seeds and removes them)
+  { route: '/opportunities-dashboard', label: 'Opportunities Dashboard (new)' },  // OPD-*
   { route: '/JourneycoachDashboard-new', label: 'Journey Coach Dashboard' },  // jcd
   { route: '/ecosystem', label: 'Eco System' },                               // esn
   { route: '/team-evolution-dashboard', label: 'Team Evolution Dashboard' },  // jted
